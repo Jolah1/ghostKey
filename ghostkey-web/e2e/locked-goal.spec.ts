@@ -278,7 +278,10 @@ test("lock a goal: one step per screen, the owner's key, a spare heir key only t
 
   // Goals lists it; its page counts down.
   await page.getByRole("button", { name: "Done" }).click();
-  await page.goto(`${base}/#/challenges`);
+  // Done lands on Home first; then Goals, from the menu, as a person would.
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeAttached();
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Goals" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Goals" })).toBeVisible();
   const row = page.getByTestId("your-plans").getByRole("button", { name: /School fees/ });
   await expect(row).toContainText("days left");
   await row.click();
