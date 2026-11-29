@@ -1,5 +1,5 @@
 /**
- * "I was left something": where an heir starts.
+ * "Claim an inheritance": where an heir starts.
  *
  * The message we send says: go to the site yourself, tap "I was left
  * something", and enter this code (#393). So the code box comes first:

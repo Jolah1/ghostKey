@@ -22,6 +22,7 @@
  * heir metadata) via vaultStore.ts. There is no global store beyond
  * route + health.
  */
+import { InstallPrompt } from "./InstallPrompt";
 import { AssistChat } from "./AssistChat";
 import {
   Suspense,
@@ -802,6 +803,7 @@ export default function App() {
           <LightningCollector vaultId={getActiveVaultId() as string} />
         </Suspense>
       ) : null}
+      {signedIn && !locked ? <InstallPrompt /> : null}
       {/* One chat for the whole app, opened from "Ask GhostKey AI" in
           the menu. Nothing floats over the page. */}
       <AssistChat intro="Questions about saving, Lightning, check-ins, or what your heir will see? Ask away." />

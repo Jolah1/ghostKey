@@ -70,6 +70,19 @@ Same shape as A1, owned by the heir.
   [`crypto/sealing.ts`](../ghostkey-web/src/crypto/sealing.ts) →
   `unsealHeirXprv`, [`psbt_routes.rs`](../crates/ghostkey-server/src/psbt_routes.rs)
   → `get_sealed_heir_xprv`.
+- **Heir-code vaults (the default since November 2026)**: the owner's
+  browser locks the heir xprv under a key derived (Argon2id) from a
+  five-word heir code that only the owner and heir know, and shows the
+  code once. The server stores the ciphertext and KDF parameters, plus a
+  copy of the code sealed under the owner's password so the owner can
+  show it again. Without the code the server cannot open the heir key;
+  the claim token and claim code (D10) only gate access to the locked
+  copy. Source: [`crypto/heirCode.ts`](../ghostkey-web/src/crypto/heirCode.ts),
+  [`heir_code_routes.rs`](../crates/ghostkey-server/src/heir_code_routes.rs).
+- **No heir chosen yet, and locked goals**: a spare heir key is sealed
+  under the owner's password (`heir_xprv_owner_*`), so only the owner
+  can open it, later, to name an heir. Source:
+  [`crypto/heirLater.ts`](../ghostkey-web/src/crypto/heirLater.ts).
 - **F2 server-derived flow: removed.** It recomputed the heir key from
   `(GHOSTKEY_MASTER_KEY, heir_email, vault_id)`, so the server could
   rebuild it. No vault has used it since #124, the one vault made with it
@@ -405,6 +418,56 @@ party.
   [`crates/ghostkey-server/src/assist.rs`](../crates/ghostkey-server/src/assist.rs).
 - Verified: [ ] the filter covers 12 / 18 / 24-word inputs and is
   whitespace-tolerant.
+
+### D10. A claim code adds no capability (#393)
+The heir can type a 12-character code (Crockford base32, about 60 bits)
+at the site instead of opening the link. The server stores an HMAC of
+the code under a key derived from the master key, so a database copy
+alone cannot be searched for codes, and the code with its token sealed
+under the per-vault key. `POST /claim-code` returns only the token the
+link already carries, has its own per-IP limit (10, then one a
+minute), refuses a code whose token is no longer the live one, and the
+code is cleared wherever the claim is. Source:
+[`claim_code.rs`](../crates/ghostkey-server/src/claim_code.rs),
+[`crypto.rs`](../crates/ghostkey-server/src/crypto.rs) → `issue_claim_code`.
+
+### D11. A deposit refresh cannot leave the vault (#94)
+The browser signs the refresh with the owner key, paying a change
+address it checks against the descriptors it pinned (#378). The server
+accepts it only if every input is a vault coin, every output pays the
+vault, and the fee is under half. Source:
+[`ProtectPage.tsx`](../ghostkey-web/src/ProtectPage.tsx),
+[`psbt_routes.rs`](../crates/ghostkey-server/src/psbt_routes.rs) →
+`owner_refresh_signed`, `summarize_refresh`.
+
+### D12. A format upgrade cannot redirect money (#389)
+The browser builds the new-format descriptors itself from its pinned
+ones and refuses a server pair that gives different addresses. Each
+deposit moves in its own transaction to the new format's change
+addresses. The server switches the vault only if every old coin moves
+and every output pays the new format; a transaction that failed to
+broadcast is kept and retried, so no deposit is stranded. Other devices
+move their pin only after the same check. Source:
+[`vaultUpgrade.ts`](../ghostkey-web/src/vaultUpgrade.ts),
+[`UpgradePage.tsx`](../ghostkey-web/src/UpgradePage.tsx),
+[`psbt_routes.rs`](../crates/ghostkey-server/src/psbt_routes.rs) →
+`plan_upgrade`, `owner_upgrade_signed`.
+
+### D13. Exporting a vault is watch-only (#387)
+`GET /vaults/:id/export` (owner only) returns public descriptors. They
+let another wallet see the balance and every address, which is a
+privacy choice the owner makes, and cannot spend. The page shows
+nothing unless the export matches the pinned descriptors. Source:
+[`ExportPage.tsx`](../ghostkey-web/src/ExportPage.tsx).
+
+### D14. A locked goal opens on its date, for anyone (#466/#467)
+Locked goals use absolute timelocks: the owner branch after the unlock
+date, the heir branch 3 to 12 months later. The server refuses dates
+outside those bounds and keeps the feature off unless
+`GHOSTKEY_LOCKED_GOALS=1`. Nobody, GhostKey included, can spend before
+the date. Source:
+[`descriptor.rs`](../crates/ghostkey-core/src/descriptor.rs) →
+`build_locked_descriptor_pair`.
 
 ---
 

@@ -11,6 +11,36 @@ then.
 
 ---
 
+## Update, 2026-11-29
+
+Since July the product turned savings-first, and most of the plan below
+shipped. What's live on mainnet now:
+
+- **Savings first.** Home is the balance and Add, Send, Activity. Goals,
+  streaks and optional challenges live on the Goals page.
+- **Locked goals** (#466-#468): 3, 6 or 12 months, enforced by Bitcoin.
+- **Signing in is the check-in**, with email reminders 7, 3 and 1 day
+  before the wait ends.
+- **Heir codes**: the heir key is locked by five words only the owner
+  and heir know (#460 removed server-derived keys). The heir claims by
+  typing a code at the site (#393, #474), or opening the link.
+- **Practice claims** confirm the heir's address works (#327).
+- **Keep it protected** (#94): reminders and a one-tap refresh before a
+  deposit's on-chain lock ends.
+- **Standard format** that Liana and Bitcoin Core open (#386), a one-step
+  move for older vaults (#389), and an export page (#387).
+- **Security**: p256 0.14 (#380), sqlx 0.9 with the fixed SQLite (#406),
+  production on Rust 1.94.
+
+Still open, in order: the independent audit (#183), validating the
+no-Core recovery tool with real users (#185), the accessibility and
+performance CI gate (#225), hardware-wallet signing (#391), and
+publishing which wallets open a vault (#388).
+
+The rest of this page is the July plan, kept as written.
+
+---
+
 ## Where the project actually stands (verified 2026-07-02)
 
 A review of the tree, the issue tracker, and the live surfaces found the

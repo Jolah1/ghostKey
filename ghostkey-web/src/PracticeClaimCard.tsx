@@ -233,7 +233,7 @@ export function PracticeClaimCard({
                 <strong className="font-mono tracking-[0.08em]" data-testid="practice-code">
                   {result.code}
                 </strong>
-                . They type it at the site, under &quot;I was left something&quot;.
+                . They type it at the site, under &quot;Claim an inheritance&quot;.
               </p>
             ) : null}
             {!result.heir_notified ? (

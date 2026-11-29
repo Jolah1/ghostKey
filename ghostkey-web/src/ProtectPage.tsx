@@ -214,8 +214,7 @@ export function ProtectPage({ onNavigate }: { onNavigate: (r: Route) => void }) 
       {step === "list" ? (
         <div className="flex flex-col gap-5">
           <p className="m-0 text-base text-[var(--text-body)]">
-            Bitcoin locks each deposit for {wait} from the day it arrives. After that, only your check-ins keep it from the
-            person you chose. Refresh a deposit to start its lock again.
+            Each deposit is locked for {wait}. Refresh one to start its lock again.
           </p>
           {loadError ? (
             <p className="m-0 text-sm text-alarm" role="alert">
@@ -269,11 +268,9 @@ export function ProtectPage({ onNavigate }: { onNavigate: (r: Route) => void }) 
         <div className="flex flex-col gap-5">
           <p className="m-0 font-display text-[32px] font-extrabold text-[var(--text)]">{formatAmount(picked.valueSat, unit)}</p>
           <ul className="m-0 flex list-none flex-col gap-3 p-0 text-base text-[var(--text-body)]">
-            <li>It moves back into your savings. It never leaves your vault.</li>
-            <li>
-              Bitcoin locks it again for {wait}. The person you chose would wait {wait} from today for it.
-            </li>
-            <li>It costs a small network fee. You&apos;ll see it before anything moves.</li>
+            <li>It stays in your vault.</li>
+            <li>Locked again for {wait}. Your heir&apos;s wait restarts too.</li>
+            <li>A small network fee, shown before anything moves.</li>
           </ul>
           <Button className="h-14 w-full text-[17px]" onClick={() => go("password")}>
             Continue

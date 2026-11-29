@@ -131,9 +131,7 @@ export function ChooseHeirCard({
     <section className="card-flat p-5" data-testid="choose-heir">
       <p className="font-medium">No one chosen yet</p>
       <p className="mt-1 text-sm text-muted">
-        Choose who gets your savings if you stop showing up. They hear
-        nothing from us until then. Once you choose, simply signing in
-        now and then keeps it that way.
+        Choose who gets your savings if you stop signing in. They hear nothing from us until then.
       </p>
       {!open ? (
         <Button className="mt-4" onClick={() => setOpen(true)}>

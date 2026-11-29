@@ -80,7 +80,7 @@ export const en: Vocab = {
       eyebrow: "Almost there",
       title: "Your claim has started. There's a short safety wait",
       body1:
-        "You've done everything right, and what was left for you is being prepared. For everyone's protection, every claim includes a short waiting period before anything can be collected.",
+        "You've done everything right. Every claim has a short wait before anything can be collected.",
       body2Before:
         "We'll email you the moment everything's ready, so you don't have to remember or keep checking. You can also come back ",
       body2After: " using this same link.",
@@ -125,7 +125,7 @@ export const en: Vocab = {
     technical: {
       showDetails: "Show technical details",
     },
-    footer: "This page is from GhostKey, a Bitcoin inheritance service. The link you opened was sent to you because someone you knew set up an inheritance and named your phone or email.",
+    footer: "This page is from GhostKey. Someone you knew named you to receive what they saved.",
   },
   drill: {
     bannerTitle: "This is a practice run",
@@ -133,7 +133,7 @@ export const en: Vocab = {
     introEyebrow: "A practice run",
     introTitle: (name) =>
       name ? `Hello ${name}, someone set something aside for you` : "Hello, someone set something aside for you",
-    introBody1: "They use GhostKey to make sure that if they ever stopped being around, what they saved in Bitcoin would reach you. They asked us to show you how that works, today, while they can answer your questions.",
+    introBody1: "If they're ever gone, what they saved in Bitcoin comes to you. They asked us to show you how, while they can answer your questions.",
     introBody2: "It takes about a minute. You don't need an account and you can't break anything.",
     introCta: "Show me how it works",
     walkthroughEyebrow: "What the real day looks like",
@@ -141,14 +141,14 @@ export const en: Vocab = {
     walkthroughStep1Title: "1. You get a message like today's",
     walkthroughStep1Body: "If they stop confirming they're okay, we send you a link, just like the one you opened. That part you've already practiced.",
     walkthroughStep2Title: "2. There's a short wait",
-    walkthroughStep2Body: "Bitcoin itself enforces a waiting period, and this page shows you the date. You just come back when it says to. If they recorded a video message for you, it plays here on the real day.",
+    walkthroughStep2Body: "Bitcoin sets a waiting period, and this page shows the date. You come back then.",
     walkthroughStep3Title: "3. The money comes straight to you",
-    walkthroughStep3Body: "You paste an address from any Bitcoin wallet on your phone, and it arrives there. GhostKey never holds the money, so there's no company that can lose it or keep it from you.",
+    walkthroughStep3Body: "Paste an address from any Bitcoin wallet, and it arrives there. GhostKey never holds the money.",
     walkthroughFinishing: "Finishing…",
     walkthroughFinish: "Finish the practice",
     doneEyebrow: "Practice complete",
     doneTitle: "You're done, and you did it right",
-    doneBody: "The person who set this up will see that the practice worked. Nothing moved and nothing changed. If the real day ever comes, it will look exactly like what you just walked through.",
+    doneBody: "They'll see the practice worked. Nothing moved. The real day will look just like this.",
     doneClose: "You can close this page.",
   },
   heirCode: {
@@ -183,7 +183,7 @@ export const en: Vocab = {
     everythingMinusFee: "Everything in this share, minus the network fee",
     defaultFeeLabel: "2 sat/vB",
     someonesLeftYou: "Someone left you something",
-    pageDescription: "Someone you knew left you Bitcoin. They set up GhostKey so that if they ever stopped checking in, the link would reach you. That's what happened. This page is for you.",
+    pageDescription: "Someone you knew left you Bitcoin. This page is for you.",
     advancedFee: "Advanced: change the network fee",
     feeRateLabel: "Fee rate in sat/vB (optional)",
     feeRateInvalid: "Enter a whole number between 1 and 1000, or leave blank.",
@@ -340,9 +340,9 @@ export const en: Vocab = {
     },
   },
   inheritPortal: {
-    eyebrow: "Inherit",
+    eyebrow: "Inheritance",
     title: "Someone trusted you with this",
-    description: "If you're here, someone you knew left something behind and trusted you to look after it. We'll walk you through it slowly, one step at a time. If you don't have your link yet, that's normal. It arrives by email when the time comes. There's no account to sign in to.",
+    description: "Someone you knew left something for you. We'll go one step at a time. No account needed.",
     whatLinkLooksLike: "What the link looks like",
     linkExample: "https://www.ghostkeyapp.com/#/claim/AbCdEf12_3456_etc…",
     linkPrivacyNote: "Your link is private and works only once. Please don't share it with anyone.",
@@ -350,10 +350,10 @@ export const en: Vocab = {
     linkHint: "Paste the whole link, or just the code at the end.",
     linkPlaceholder: "https://www.ghostkeyapp.com/#/claim/…",
     openIt: "Open it",
-    noLinkYet: "Don't have a link yet? That's normal. You'll only receive one if the person who set up the vault stops checking in. Until then, there is nothing on this site for you to do.",
+    noLinkYet: "No message yet? Then there's nothing to do here for now.",
     codeTitle: "Got a message from GhostKey?",
     codeLabel: "Enter the code from your message",
-    codeHint: "12 letters and numbers, like ABCD-EFGH-JKMN. You don't need to click anything in the message.",
+    codeHint: "12 letters and numbers, like ABCD-EFGH-JKMN.",
     codeButton: "Continue",
     codeWrong: "That code didn't match. Check it against your message and try again.",
     codeTooMany: "Too many tries. Wait a minute, then try again.",
@@ -381,7 +381,7 @@ export const en: Vocab = {
         ? `Practice sent ${when}. ${who} hasn't opened it yet.`
         : `Practice sent. ${who} hasn't opened it yet.`,
     lineIdle: (who, noun) =>
-      `See the claim work while you're here to help. ${who} gets a clearly-marked ${noun} and walks the real steps. Nothing can move.`,
+      `${who} gets a ${noun} and tries the real steps.`,
     confirmAlert: (alert) => `${alert} The message says clearly that you are fine and that this is practice.`,
     sentNotified: (who) => `On its way. You'll see it here when ${who} opens the link and when they finish.`,
     sentNotNotified: (who) => `We couldn't reach ${who} automatically. Share this practice link with them yourself:`,

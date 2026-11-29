@@ -1126,22 +1126,7 @@ export function PasswordSetupPortal({ onCancel, onCreated, onSignIn }: Props) {
           <span className="text-sm font-semibold text-muted">
             {screen === "fund" ? "Last step" : `Step ${stepNo} of ${order.length}`}
           </span>
-          {screen === "goal" ? (
-            <button type="button" onClick={() => go("email")} className="h-11 text-[15px] font-semibold text-[var(--accent-text)]">
-              Skip
-            </button>
-          ) : screen === "heir" ? (
-            <button
-              type="button"
-              disabled={busy || gateReason !== null}
-              onClick={() => void activate(true)}
-              className="h-11 text-[15px] font-semibold text-[var(--accent-text)] disabled:opacity-50"
-            >
-              Skip
-            </button>
-          ) : (
-            <span className="w-11" />
-          )}
+          <span className="w-11" />
         </div>
         <div aria-hidden="true" className="h-1 rounded-full bg-[var(--surface-2)]">
           <div

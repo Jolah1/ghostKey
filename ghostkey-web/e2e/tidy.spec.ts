@@ -101,11 +101,11 @@ test("signed in: no mainnet banner, a tidy menu, and the AI chat opens from it",
 
   await page.getByRole("button", { name: "Open menu" }).click();
   const menu = page.locator("#mobile-menu");
-  for (const item of ["Home", "Activity", "Challenges", "Inheritance", "Recovery kit", "Ask GhostKey AI"]) {
+  for (const item of ["Home", "Activity", "Goals", "Inheritance", "Recovery files", "Help", "Ask GhostKey AI"]) {
     await expect(menu.getByRole("button", { name: item, exact: true })).toBeVisible();
   }
-  // The heirs' own "Inherit" page stays off the signed-in menu.
-  await expect(menu.getByRole("button", { name: "Inherit", exact: true })).toHaveCount(0);
+  // The heirs' own page stays off the signed-in menu.
+  await expect(menu.getByRole("button", { name: "Claim an inheritance", exact: true })).toHaveCount(0);
   await expect(menu.getByRole("button", { name: "Open your savings" })).toHaveCount(0);
   await menu.getByRole("button", { name: "Ask GhostKey AI" }).click();
   await expect(page.getByRole("dialog", { name: "GhostKey AI chat" })).toBeVisible();
@@ -139,22 +139,38 @@ test.describe("on an iPhone, in Safari", () => {
     userAgent:
       "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
   });
-  test("Home suggests adding GhostKey to the Home Screen, once", async ({ page }) => {
+  test("opening the app asks to add it to the home screen; Not now hides it", async ({ page }) => {
     await mock(page, true);
     await page.goto(`${base}/#/dashboard`);
-    const nudge = page.getByTestId("install-nudge");
-    await expect(nudge).toContainText("Add GhostKey to your Home Screen");
-    await nudge.getByRole("button", { name: "Done" }).click();
-    await expect(nudge).toHaveCount(0);
+    const ask = page.getByTestId("install-prompt");
+    await expect(ask).toContainText("Add GhostKey to your home screen");
+    await expect(ask).toContainText("Tap Share, then Add to Home Screen.");
+    await ask.getByRole("button", { name: "Not now" }).click();
+    await expect(ask).toHaveCount(0);
     await page.reload();
     await expect(page.getByTestId("savings-balance")).toBeVisible();
-    await expect(page.getByTestId("install-nudge")).toHaveCount(0);
+    await expect(page.getByTestId("install-prompt")).toHaveCount(0);
   });
 });
 
-test("no Home Screen card on other phones and computers", async ({ page }) => {
+test("where the browser offers to install, the prompt has an Install button", async ({ page }) => {
   await mock(page, true);
   await page.goto(`${base}/#/dashboard`);
   await expect(page.getByTestId("savings-balance")).toBeVisible();
-  await expect(page.getByTestId("install-nudge")).toHaveCount(0);
+  // A desktop browser that can't install: no prompt.
+  await expect(page.getByTestId("install-prompt")).toHaveCount(0);
+  // The browser offers it (as Chrome does when the app is installable).
+  await page.evaluate(() => {
+    const e = new Event("beforeinstallprompt") as Event & { prompt: () => Promise<void>; userChoice: Promise<unknown> };
+    e.prompt = async () => {
+      (window as unknown as { prompted: boolean }).prompted = true;
+    };
+    e.userChoice = Promise.resolve({ outcome: "accepted" });
+    window.dispatchEvent(e);
+  });
+  const ask = page.getByTestId("install-prompt");
+  await expect(ask.getByRole("button", { name: "Install" })).toBeVisible();
+  await ask.getByRole("button", { name: "Install" }).click();
+  expect(await page.evaluate(() => (window as unknown as { prompted?: boolean }).prompted)).toBe(true);
+  await expect(ask).toHaveCount(0);
 });

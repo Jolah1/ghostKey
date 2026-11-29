@@ -100,8 +100,7 @@ export function ExportPage({ onNavigate }: { onNavigate: (r: Route) => void }) {
     <PageShell title="Use this vault in another wallet" onNavigate={onNavigate} onBack={() => onNavigate("recovery")} backLabel="Back">
       <div className="flex flex-col gap-6">
         <p className="m-0 rounded-[16px] border border-[var(--card-outline)] bg-surface p-4 text-base text-[var(--text-body)]">
-          <strong className="text-[var(--text)]">This lets another wallet see your savings, not spend them.</strong> Spending
-          still needs your key, which stays in GhostKey and your recovery file.
+          <strong className="text-[var(--text)]">Another wallet can see your savings, not spend them.</strong>
         </p>
 
         {loading || (!data && !error) ? <p className="m-0 text-sm text-muted">Loading…</p> : null}

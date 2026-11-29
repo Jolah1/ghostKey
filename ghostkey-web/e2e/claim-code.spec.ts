@@ -1,6 +1,6 @@
 /**
  * An heir claims without clicking anything in the message (#393): they go
- * to the site, tap "I was left something", and type the code. The code
+ * to the site, tap "Claim an inheritance", and type the code. The code
  * opens the same claim the link opens; a wrong one gets a plain answer;
  * too many tries are refused. Serves the built dist/. Prereq: `npm run build`.
  */
@@ -77,7 +77,7 @@ test("type the code from the message, land on the claim", async ({ page }) => {
 
   // From the front page, the way the message says.
   await page.goto(`${base}/#/landing`);
-  await page.getByRole("button", { name: "I was left something" }).first().click();
+  await page.getByRole("button", { name: "Claim an inheritance" }).first().click();
   await expect(page.getByRole("heading", { name: "Got a message from GhostKey?" })).toBeVisible();
   await settleAnimations(page);
   const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();

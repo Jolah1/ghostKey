@@ -206,7 +206,7 @@ async fn enqueue_drill_invite(
              they are here to help, so the real thing is not the first \
              time you see it.\n\n\
              Go to {site} yourself (type it, or search for GhostKey), tap \
-             \"I was left something\", and enter this practice code. It's \
+             \"Claim an inheritance\", and enter this practice code. It's \
              how the real thing will work, and a practice cannot move any \
              money:\n\n\
              {code}\n\n\
@@ -221,7 +221,7 @@ async fn enqueue_drill_invite(
             "Hello {heir_name}, {opener}. {who} set something up for you \
              through GhostKey and asked you to do a quick practice run \
              while they can help. It cannot move any money. Go to {site}, \
-             tap \"I was left something\" and enter {code}, or open:\n\n\
+             enter {code}, or open:\n\n\
              {claim_url}\n\n\
              {never_ask}",
             never_ask = notifier::NEVER_ASK_SHORT,

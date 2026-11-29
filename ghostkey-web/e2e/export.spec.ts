@@ -112,7 +112,7 @@ test("a new-format vault: Liana's descriptor with QR, and Core's commands", asyn
   await page.goto(`${base}/#/recovery`);
   await page.getByTestId("export-link").click();
   await expect(page).toHaveURL(/#\/export$/);
-  await expect(page.getByText("This lets another wallet see your savings, not spend them.")).toBeVisible();
+  await expect(page.getByText("Another wallet can see your savings, not spend them.")).toBeVisible();
   await expect(page.getByTestId("liana-descriptor")).toHaveText(multipath(STANDARD));
   await expect(page.getByRole("img", { name: "QR code of the wallet descriptor" })).toBeVisible();
   await expect(page.getByTestId("core-commands")).toContainText("importdescriptors '");

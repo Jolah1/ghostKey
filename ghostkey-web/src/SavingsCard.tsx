@@ -214,8 +214,7 @@ export function SavingsCard({
         ) : (
           <div>
             <p className="text-sm text-muted">
-              Want a nudge? We can email you a reminder to save, weekly or
-              monthly. Skipping one is fine: nothing happens.
+              Want a reminder to save? Weekly or monthly, by email.
             </p>
             <div className="mt-2">
               <Button size="sm" variant="ghost" onClick={startReminder}>

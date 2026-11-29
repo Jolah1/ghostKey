@@ -76,9 +76,9 @@ The server now knows: a vault exists, here's its descriptor, here's the cadence,
 
 ### Ada checks in, month after month
 
-Every two weeks Ada opens the dashboard and taps "I'm still here." The server records the timestamp and pushes the deadline forward.
+Ada signs in now and then, and signing in is her check-in. The server records the time and pushes the deadline forward. Before the wait she chose runs out, it emails her 7, 3 and 1 day ahead.
 
-This is a server-side check-in only. It does not touch the chain. For mainnet-grade security, owners should also do periodic on-chain re-vaulting (the CLI's `check-in` command moves the UTXO to a fresh vault address, resetting the BIP68 timer). Most families won't do this weekly, so the web flow uses the cheaper server-only heartbeat, with on-chain re-vaulting as an optional layer.
+A check-in is server-side only: it does not touch the chain. Bitcoin's own lock on each deposit counts from when that deposit arrived, so when one gets close to the end of its wait, GhostKey emails Ada and Home shows "Keep your savings protected". One tap refreshes that deposit, signed in her browser, back into the vault, which restarts its lock (#94). It's her choice and costs a small network fee.
 
 ### Ada stops checking in
 
@@ -182,7 +182,7 @@ An absolute timelock (`after(H)`) expires at a fixed block height. If the owner 
 
 A relative timelock (`older(N)`, BIP68) measures from when the UTXO last moved. Every on-chain check-in resets the heir's timer. No calendar to race against, no vault expiry.
 
-Trade-off: relative timelocks require periodic on-chain re-vaulting for the guarantee to hold. The web check-in only tells the server "I'm alive." Mainnet vaults should combine both.
+Trade-off: relative timelocks need a deposit to be refreshed on-chain for Bitcoin's lock to keep holding; a check-in only tells the server "I'm alive." GhostKey reminds the owner and makes the refresh one tap (#94). Locked goals use absolute timelocks instead, because their point is a fixed date.
 
 ### Encrypting heir contact, not descriptors
 

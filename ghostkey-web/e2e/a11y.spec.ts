@@ -251,9 +251,9 @@ test("dashboard has no serious a11y violations", async ({ page }) => {
   await mockApi(page);
   await seedSignedIn(page);
   await page.goto(`${base}/#/dashboard`);
-  // The inheritance row renders only once the vault view has landed: a real
+  // The savings hero renders only once the vault view has landed: a real
   // signed-in Home, not a redirect or an error shell.
-  await page.getByTestId("family-row").waitFor();
+  await page.getByTestId("savings-hero").waitFor();
   await page.waitForLoadState("networkidle");
   await expectNoSeriousViolations(page);
 });

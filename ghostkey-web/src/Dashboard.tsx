@@ -18,7 +18,6 @@
  * If there is no active vault on this device, we offer the two paths
  * out: set one up, or sign in with email + password.
  */
-import { LockedPlansCard } from "./LockedPlansCard";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Avatar,
@@ -28,17 +27,16 @@ import {
   usePolling,
 } from "./ui";
 import { ChooseHeirCard } from "./ChooseHeir";
-import { SavingsCard } from "./SavingsCard";
+import { heirReachNotice } from "./heirReach";
+export { heirReachNotice };
+import { HomeReminders } from "./HomeReminders";
 import { addedThisMonth, streakLine } from "./savings";
-import { challengeName, freshWins, homeChallengeLine, markWinSeen, seenWins } from "./challenges";
 import {
   ApiError,
   api,
   type VaultView,
   type VaultBalanceView,
-  type HeirProfileView,
   type SavingsView,
-  type ChallengeView,
 } from "./api";
 import { HeirCodeNotice } from "./HeirCodeNotice";
 import { FamilyTools } from "./FamilyTools";
@@ -63,7 +61,6 @@ import {
 } from "./push";
 import { formatAmount, useFiatLine, useUnit } from "./units";
 import { UnitToggle } from "./UnitToggle";
-import { InstallNudge } from "./InstallNudge";
 import { checkInVaults } from "./checkin";
 import { heirContactDue } from "./heirContact";
 import { useToolDoneState } from "./toolStatus";
@@ -418,7 +415,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
   //     here" to "Missed deadline".
   const isClaiming =
     vault?.status === "timelock_started" || vault?.status === "claiming";
-  const heirNotice = heirReachNotice(vault);
   const isClosed = vault?.status === "claimed";
   // Not funded yet: the check-in clock hasn't started, so no deadline
   // is "past" and none of the check-in affordances apply.
@@ -446,13 +442,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
     shareStatus,
   );
 
-  // Home is savings first; Family is everything about who inherits.
-  // Both are this one component so they share the vault state.
-  const familyAttention =
-    Boolean(heirNotice) ||
-    vault?.heir_code_state === "upgrade" ||
-    vault?.heir_code_state === "unshared";
-  const heirNames = groupVaults.map((g) => g.heir.name).filter(Boolean);
 
   if (view === "family") {
     return (
@@ -475,23 +464,12 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
             Inheritance
           </h1>
           <p className="mt-2.5 text-[17px] leading-normal text-muted">
-            If you stop signing in, your savings go to the people you choose.{" "}
-            <button
-              type="button"
-              onClick={() => onNavigate("help")}
-              className="underline underline-offset-2 hover:text-[var(--text)]"
-            >
-              How does this work?
-            </button>
+            If you stop signing in, your savings go to the people you choose.
           </p>
           <div className="mt-8">
-            {heirNotice ? (
+            {vault && !isClosed && !isClaiming && !statusUnfunded && !isPastDeadline && !heirPending ? (
               <div className="mb-5">
-                <HeirReachCard
-                  kind={heirNotice}
-                  heirName={meta.heir.name}
-                  onNavigate={onNavigate}
-                />
+                <CheckinRow vault={vault} justChecked={justChecked} error={error} />
               </div>
             ) : null}
 
@@ -542,7 +520,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
                       ? humanAgo(parseRfc(vault.last_checkin_at), now)
                       : "Not yet"
                   }
-                  onNavigate={onNavigate}
                 />
               </div>
             ) : null}
@@ -568,21 +545,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
                   />
                 ) : null}
 
-                {/* The heir's contact and note, sealed at rest; only the
-                    signed-in owner can open them. */}
-                {ownerToken ? (
-                  <div className="card-flat p-5">
-                    <HeirDetailsCard
-                      vaultId={vault.id}
-                      ownerToken={ownerToken}
-                      onEdit={
-                        !isClosed && !isClaiming
-                          ? () => onNavigate("heir-contact")
-                          : undefined
-                      }
-                    />
-                  </div>
-                ) : null}
 
                 {/* Add another heir: own share, own claim link, same
                     one-tap check-in. A new heir reuses your owner key. */}
@@ -686,12 +648,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
         ) : null}
 
         <div className="mt-8">
-            {vault && !isClosed && !isClaiming && vault.owner_contact_verified === false ? (
-              <div className="mb-5">
-                <ConfirmEmailCard vaultId={vault.id} ownerToken={ownerToken} />
-              </div>
-            ) : null}
-
             {/* The state cards that outrank saving: still loading, a
                 share claimed or being claimed, not funded yet, or a
                 check-in that is overdue. Otherwise the savings lead. */}
@@ -730,91 +686,22 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
 
             {vault ? (
               <SavingsHero
-                vaultId={vault.id}
                 ownerToken={ownerToken}
                 canManage={!isClosed && !isClaiming}
                 heirLabel={groupVaults.length > 1 ? meta.heir.name : null}
                 balanceState={balanceState}
-                savings={savings}
-                onSavings={setSavings}
                 onNavigate={onNavigate}
               />
             ) : null}
 
-            {vault && !isClosed ? <LockedPlansCard parentId={vault.id} onNavigate={onNavigate} /> : null}
-
-            {vault && !isClosed && !isClaiming && !statusUnfunded && !isPastDeadline ? (
-              <div className="mt-5">
-                <CheckinRow
-                  vault={vault}
-                  justChecked={justChecked}
-                  error={error}
-                />
-              </div>
+            {vault && !isClosed && !isClaiming ? (
+              <HomeReminders
+                vault={vault}
+                ownerToken={ownerToken}
+                heirName={groupVaults.length > 1 ? null : meta.heir.name}
+                onNavigate={onNavigate}
+              />
             ) : null}
-
-            {vault?.upgrade_available && !isClosed && !isClaiming ? (
-              <button
-                type="button"
-                onClick={() => onNavigate("upgrade")}
-                data-testid="upgrade-available"
-                className="mt-5 flex w-full items-center gap-3 rounded-[20px] border border-app bg-surface px-4 py-4 text-left"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-semibold text-[var(--text)]">Move to the new vault format</span>
-                  <span className="block text-sm text-[var(--text-body)]">
-                    Other wallets can open it, and sending costs less.
-                  </span>
-                </span>
-                <span aria-hidden="true" className="shrink-0 text-lg text-dim">
-                  ›
-                </span>
-              </button>
-            ) : null}
-
-            {vault?.refresh_due && !isClosed && !isClaiming ? (
-              <button
-                type="button"
-                onClick={() => onNavigate("protect")}
-                data-testid="refresh-due"
-                className="mt-5 flex w-full items-center gap-3 rounded-[20px] border border-[color-mix(in_srgb,var(--warning)_45%,transparent)] bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] px-4 py-4 text-left"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-semibold text-[var(--text)]">Keep your savings protected</span>
-                  <span className="block text-sm text-[var(--text-body)]">
-                    Bitcoin&apos;s lock on a deposit ends soon. Refresh it in one tap.
-                  </span>
-                </span>
-                <span aria-hidden="true" className="shrink-0 text-lg text-dim">
-                  ›
-                </span>
-              </button>
-            ) : null}
-
-            {vault ? (
-              <nav aria-label="More" className="mt-5">
-                <ul className="m-0 list-none overflow-hidden rounded-[20px] border border-app bg-surface p-0">
-                  {!isClosed ? (
-                    <MoreRow
-                      testId="family-row"
-                      title="Inheritance"
-                      sub={
-                        heirPending
-                          ? "Choose who gets your savings if you stop signing in"
-                          : `${heirNames.join(", ") || "Your heir"} ${heirNames.length > 1 ? "inherit" : "inherits"} if you stop signing in`
-                      }
-                      dot={familyAttention}
-                      onClick={() => onNavigate("tools")}
-                    />
-                  ) : null}
-                  <MoreRow title="Goals & badges" sub="Challenges you've joined and earned" onClick={() => onNavigate("challenges")} />
-                  <MoreRow title="Recovery files" sub="Reach your money without GhostKey" onClick={() => onNavigate("recovery")} />
-                  <MoreRow title="How does this work?" sub="Short answers to common questions" onClick={() => onNavigate("help")} />
-                </ul>
-              </nav>
-            ) : null}
-
-            <InstallNudge />
 
             {/* A sign-in or network error with no vault to show it on. */}
             {!vault && error ? (
@@ -861,50 +748,24 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
  * appear while the vault is active and the owner is signed in here.
  */
 function SavingsHero({
-  vaultId,
   ownerToken,
   canManage,
   heirLabel,
   balanceState,
-  savings,
-  onSavings,
   onNavigate,
 }: {
-  vaultId: string;
   ownerToken: string | null;
   canManage: boolean;
   /** Whose share this card is for. Shown only for multi-heir accounts,
    *  so the deposit address reads as belonging to a specific heir. */
   heirLabel: string | null;
   balanceState: VaultBalanceState;
-  /** Null while loading, or when the savings view isn't available. */
-  savings: SavingsView | null;
-  onSavings: (v: SavingsView) => void;
   onNavigate: (r: Route) => void;
 }) {
   const canSend = canManage && Boolean(ownerToken);
-  // Challenges are a quiet extra: if they don't load (or the server
-  // doesn't have them yet), Home just doesn't mention them.
-  const [challenges, setChallenges] = useState<ChallengeView[] | null>(null);
-  const [seen, setSeen] = useState<string[]>(() => seenWins());
-  useEffect(() => {
-    if (!ownerToken) return;
-    let live = true;
-    api
-      .getChallenges(vaultId, ownerToken)
-      .then((r) => live && setChallenges(r.challenges))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [vaultId, ownerToken]);
-  const win = challenges ? freshWins(challenges, seen, new Date())[0] : undefined;
-  const challengeLine =
-    challenges && canManage ? homeChallengeLine(challenges, (savings?.deposit_count ?? 0) > 0) : null;
 
   return (
     <div className="flex flex-col gap-5" data-testid="savings-hero">
-      {savings?.streak ? <StreakLine savings={savings} /> : null}
 
       <section
         className="card ink-card relative overflow-hidden p-[22px]"
@@ -939,71 +800,13 @@ function SavingsHero({
         />
       </nav>
 
-      {win ? (
-        <div
-          className="rounded-2xl border border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] p-4"
-          data-testid="challenge-win"
-          role="status"
-        >
-          <p className="font-medium">
-            You did it: {challengeName(win, savings?.goals?.find((g) => g.id === win.goal_id)?.title)}
-          </p>
-          <p className="mt-1 text-sm text-muted">Your badge is on the Challenges page.</p>
-          <div className="mt-3 flex gap-4 text-sm">
-            <button
-              type="button"
-              onClick={() => onNavigate("challenges")}
-              className="font-medium text-accent underline-offset-2 hover:underline"
-            >
-              See your badge
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                markWinSeen(win.id);
-                setSeen(seenWins());
-              }}
-              className="text-muted underline-offset-2 hover:underline"
-            >
-              Nice
-            </button>
-          </div>
-        </div>
-      ) : null}
-      {challengeLine ? (
-        <p className="m-0 px-1 text-sm" data-testid="challenge-line">
-          <span className="font-medium">{challengeLine}</span>
-          <span className="text-muted"> · </span>
-          <button
-            type="button"
-            onClick={() => onNavigate("challenges")}
-            className="text-muted underline underline-offset-2 hover:text-[var(--text)]"
-          >
-            See
-          </button>
-        </p>
-      ) : null}
-
-      {savings ? (
-        <section className="card-flat p-5">
-          <h2 className="m-0 mb-3 text-sm font-bold uppercase tracking-[0.06em] text-muted">Your goals</h2>
-          <SavingsCard
-            vaultId={vaultId}
-            ownerToken={ownerToken}
-            view={savings}
-            onView={onSavings}
-            balanceSat={balanceState.balance?.total_sat ?? null}
-            balanceHidden={balanceState.hidden}
-          />
-        </section>
-      ) : null}
     </div>
   );
 }
 
 /** "3 weeks in a row · saved this week": one quiet line under the
  *  buttons. See `streakLine`. */
-function StreakLine({ savings }: { savings: SavingsView }) {
+export function StreakLine({ savings }: { savings: SavingsView }) {
   const line = savings.streak ? streakLine(savings.streak, savings.deposit_count) : null;
   if (!line) return null;
   return (
@@ -1020,40 +823,6 @@ function StreakLine({ savings }: { savings: SavingsView }) {
   );
 }
 
-/** One row in Home's list of other pages. */
-function MoreRow({
-  title,
-  sub,
-  onClick,
-  dot = false,
-  testId,
-}: {
-  title: string;
-  sub: string;
-  onClick: () => void;
-  dot?: boolean;
-  testId?: string;
-}) {
-  return (
-    <li className="border-t border-app first:border-t-0">
-      <button
-        type="button"
-        onClick={onClick}
-        data-testid={testId}
-        className="flex min-h-16 w-full items-center gap-3.5 px-4 py-2.5 text-left transition-colors hover:bg-[var(--surface-2)]"
-      >
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-base font-semibold text-[var(--text)]">{title}</span>
-          <span className="truncate text-sm text-muted">{sub}</span>
-        </span>
-        {dot ? <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--alarm)]" aria-label="Needs attention" /> : null}
-        <span aria-hidden="true" className="shrink-0 text-lg text-dim">
-          ›
-        </span>
-      </button>
-    </li>
-  );
-}
 
 /** A big square action: Add, Send, Activity. */
 function ActionTile({
@@ -1125,7 +894,7 @@ export interface VaultBalanceState {
   toggleHidden: () => void;
 }
 
-function useVaultBalance(vaultId: string | null): VaultBalanceState {
+export function useVaultBalance(vaultId: string | null): VaultBalanceState {
   const [balance, setBalance] = useState<VaultBalanceView | null>(null);
   const [asOf, setAsOf] = useState<string | null>(null);
   // What's on screen, read inside `load` without re-creating it: a saved
@@ -1340,126 +1109,7 @@ function BalanceDisplay({ state }: { state: VaultBalanceState }) {
 
 /* ------------------------------- Heir card -------------------------------- */
 
-/** Owner-only view of who the vault is for: the heir's name, how they'll
- *  be reached, their contact, and the note left for them. Fetched from
- *  the owner-authed `/vaults/:id/heir`; the details are sealed at rest. */
-function HeirDetailsCard({
-  vaultId,
-  ownerToken,
-  onEdit,
-}: {
-  vaultId: string;
-  ownerToken: string;
-  /** Opens the contact editor. Omitted when the vault is closed or a
-   *  claim is underway, where the editor would refuse anyway. */
-  onEdit?: () => void;
-}) {
-  const [heir, setHeir] = useState<HeirProfileView | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    api
-      .getVaultHeir(vaultId, ownerToken)
-      .then((h) => {
-        if (!cancelled) setHeir(h);
-      })
-      .catch((e) => {
-        if (!cancelled)
-          setError(e instanceof Error ? e.message : String(e));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [vaultId, ownerToken]);
-
-  if (loading) return <p className="text-sm text-muted">Loading…</p>;
-  if (error)
-    return (
-      <p className="text-sm text-alarm">
-        Couldn't load your heir's details right now. Try again in a moment.
-      </p>
-    );
-  if (!heir || (!heir.name && !heir.contact && !heir.note)) {
-    return (
-      <p className="text-sm text-muted">
-        No heir details on file for this vault.
-      </p>
-    );
-  }
-
-  const channelLabel =
-    heir.channel === "sms"
-      ? "SMS"
-      : heir.channel === "whatsapp"
-        ? "WhatsApp"
-        : heir.channel === "email"
-          ? "Email"
-          : null;
-
-  return (
-    <div className="flex flex-col gap-3">
-      <HeirRow label="Name" value={heir.name ?? "—"} />
-      <HeirRow label="Reach them by" value={channelLabel ?? "—"} />
-      <HeirRow label="Contact" value={heir.contact ?? "—"} mono />
-      {heir.note ? (
-        <div>
-          <p className="text-xs uppercase tracking-wider text-dim">
-            Note you left for them
-          </p>
-          <p className="mt-1 whitespace-pre-wrap text-sm text-soft">
-            {heir.note}
-          </p>
-        </div>
-      ) : null}
-      <p className="text-xs text-dim">
-        Only you can see this. Your heir's details are stored encrypted and
-        shown here to the signed-in owner.
-      </p>
-      {/* The owner is looking at the exact field they want to change.
-          Before this, the only way there was nav → Tools, which owners
-          did not find (#315). */}
-      {onEdit ? (
-        <div>
-          <button
-            type="button"
-            onClick={onEdit}
-            className="text-sm text-[var(--accent)] underline hover:text-[var(--text)]"
-          >
-            Change how they're reached
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function HeirRow({
-  label,
-  value,
-  mono,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-}) {
-  return (
-    <div className="flex items-baseline justify-between gap-3">
-      <span className="text-xs uppercase tracking-wider text-dim">{label}</span>
-      <span
-        className={`break-all text-right text-sm text-[var(--text)] ${mono ? "font-mono" : ""}`}
-      >
-        {value}
-      </span>
-    </div>
-  );
-}
 
 /* ----------------------------- Receive card ------------------------------- */
 
@@ -1834,12 +1484,10 @@ function LegacySummary({
   heirNames,
   waitLabel,
   lastCheckin,
-  onNavigate,
 }: {
   heirNames: string[];
   waitLabel: string;
   lastCheckin: string;
-  onNavigate: (r: Route) => void;
 }) {
   const rows: Array<{ label: string; value: string }> = [
     {
@@ -1859,15 +1507,7 @@ function LegacySummary({
           </div>
         ))}
       </dl>
-      <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        <button
-          type="button"
-          onClick={() => onNavigate("recovery")}
-          className="text-muted underline underline-offset-2 hover:text-[var(--text)]"
-        >
-          Recovery kit
-        </button>
-      </div>
+
     </section>
   );
 }
@@ -1890,175 +1530,10 @@ const pushDismissKey = (vaultId: string) => `gk:pushDismissed:${vaultId}`;
  */
 /* ------------------------- Heir reachability ------------------------------- */
 
-/**
- * Which heir warning, if any, the dashboard should show (#327).
- *
- * `unreachable` always shows: something we sent the heir bounced or was
- * marked as spam, and the owner is the only person who can fix it.
- * `unconfirmed` is a gentler nudge to send a practice claim, since that
- * is the one thing that proves the address works. It stays hidden once
- * a practice is out, so an owner who did the right thing isn't nagged
- * while the delivery report comes back.
- *
- * Neither shows once a claim is underway. The link has already gone
- * out, and fixing the address then would not send it again, so the card
- * would reassure the owner about something it can't fix.
- */
-export function heirReachNotice(
-  vault: Pick<VaultView, "status" | "heir_reachability" | "drill_started_at"> | null,
-): "unreachable" | "unconfirmed" | null {
-  if (!vault) return null;
-  if (
-    vault.status === "claimed" ||
-    vault.status === "claiming" ||
-    vault.status === "timelock_started"
-  ) {
-    return null;
-  }
-  if (vault.heir_reachability === "unreachable") return "unreachable";
-  if (vault.heir_reachability === "unconfirmed" && !vault.drill_started_at) {
-    return "unconfirmed";
-  }
-  return null;
-}
 
-function HeirReachCard({
-  kind,
-  heirName,
-  onNavigate,
-}: {
-  kind: "unreachable" | "unconfirmed";
-  heirName: string;
-  onNavigate: (r: Route) => void;
-}) {
-  const name = heirName || "your heir";
-  if (kind === "unreachable") {
-    return (
-      <div
-        className="flex items-center justify-between gap-3 rounded-xl border border-app px-4 py-3"
-        style={{ background: "var(--warning-tint)", color: "var(--warning)" }}
-        role="alert"
-        data-testid="heir-reach-card"
-      >
-        <p className="text-sm text-[var(--text)]">
-          <span className="font-semibold">There&apos;s a problem reaching {name}.</span>{" "}
-          If your Bitcoin were claimed today, they might not get the link.
-          Check the address you saved for them.
-        </p>
-        <button
-          type="button"
-          onClick={() => onNavigate("heir-contact")}
-          className="shrink-0 text-xs font-medium text-[var(--text)] underline underline-offset-2"
-        >
-          Check address
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div
-      className="card-flat flex items-center justify-between gap-3 px-4 py-3"
-      data-testid="heir-reach-card"
-    >
-      <p className="text-sm text-[var(--text)]">
-        <span className="font-semibold">We haven&apos;t reached {name} yet.</span>{" "}
-        Send them a practice claim. It&apos;s how we check their address works.
-      </p>
-      <button
-        type="button"
-        onClick={() => onNavigate("practice")}
-        className="shrink-0 text-xs font-medium text-[var(--text)] underline underline-offset-2"
-      >
-        Send practice
-      </button>
-    </div>
-  );
-}
 
 /* ------------------------- Confirm-email card ------------------------------ */
 
-/**
- * Shown while `vault.owner_contact_verified === false`: the owner
- * gave us a reminder email at setup but hasn't tapped the
- * confirmation link yet. Until they do, we can't be sure reminders
- * actually reach them — and a typo'd address fails silently, which
- * for this product means the heir gets contacted without the owner
- * ever seeing a nudge. The card disappears on the poll after they
- * tap the link.
- */
-function ConfirmEmailCard({
-  vaultId,
-  ownerToken,
-}: {
-  vaultId: string;
-  ownerToken: string | null;
-}) {
-  const [state, setState] = useState<
-    | { kind: "idle" }
-    | { kind: "sending" }
-    | { kind: "sent" }
-    | { kind: "error"; message: string }
-  >({ kind: "idle" });
-
-  async function onResend() {
-    setState({ kind: "sending" });
-    try {
-      await api.resendVerification(vaultId, ownerToken);
-      setState({ kind: "sent" });
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        // Cooldown: one was sent moments ago. From the owner's seat
-        // that's the same outcome as a successful resend.
-        setState({ kind: "sent" });
-        return;
-      }
-      setState({
-        kind: "error",
-        message:
-          e instanceof ApiError
-            ? e.message
-            : "That didn't work. Try again in a moment.",
-      });
-    }
-  }
-
-  // T6 (#117): this guards the one mechanism that stops an accidental,
-  // irreversible trigger, so it's a prominent warning banner with the
-  // stakes named — not a quiet grey strip. The caller renders it only
-  // while the email is unconfirmed, so it persists until that's fixed.
-  return (
-    <div
-      className="flex items-center justify-between gap-3 rounded-xl border border-app px-4 py-3"
-      style={{ background: "var(--warning-tint)", color: "var(--warning)" }}
-      role="alert"
-      data-testid="confirm-email-card"
-    >
-      <p className="text-sm text-[var(--text)]">
-        {state.kind === "sent" ? (
-          "Confirmation email sent. Tap the link in it. Check spam too."
-        ) : state.kind === "error" ? (
-          state.message
-        ) : (
-          <>
-            <span className="font-semibold">Confirm your email.</span> Your
-            check-in clock stays stopped until you do, so nothing starts
-            and nobody is contacted. Tap the link and you&apos;re running.
-          </>
-        )}
-      </p>
-      {state.kind !== "sent" ? (
-        <button
-          type="button"
-          onClick={() => void onResend()}
-          disabled={state.kind === "sending"}
-          className="shrink-0 text-xs font-medium text-[var(--text)] underline underline-offset-2 disabled:opacity-50"
-        >
-          {state.kind === "sending" ? "Sending" : "Resend"}
-        </button>
-      ) : null}
-    </div>
-  );
-}
 
 export function PushOptInCard({
   vaultId,

@@ -381,10 +381,7 @@ export function AddHeirPortal({
               {phase.heirName} is now an heir ✓
             </h2>
             <p className="mt-2 text-sm text-muted">
-              They share your check-in. A single check-in keeps
-              every heir's plan alive. This heir has their own share: fund the
-              address below with whatever you want them to inherit. Nothing is
-              pooled with your other heirs.
+              Fund their share with what you want them to inherit.
             </p>
             <div className="mt-4">
               <HeirCodeCard heirName={phase.heirName} code={phase.heirCode} />

@@ -205,11 +205,9 @@ export function UpgradePage({ onNavigate }: { onNavigate: (r: Route) => void }) 
       {step === "intro" ? (
         <div className="flex flex-col gap-5">
           <ul className="m-0 flex list-none flex-col gap-3 p-0 text-base text-[var(--text-body)]">
-            <li>Other wallets, like Liana, can open the new format. Your savings never depend on GhostKey.</li>
-            <li>Sending from it costs less.</li>
-            <li>Each deposit moves on its own, inside your vault, for a small network fee.</li>
-            <li>The person you chose would wait {wait} from today for each deposit.</li>
-            <li>Afterwards, download your recovery files again. The old ones are for the old format.</li>
+            <li>Other wallets, like Liana, can open it.</li>
+            <li>Each deposit moves once, for a small network fee.</li>
+            <li>Your heir&apos;s wait restarts: {wait} from today.</li>
           </ul>
           <Button className="h-14 w-full text-[17px]" onClick={() => go("password")}>
             Continue
