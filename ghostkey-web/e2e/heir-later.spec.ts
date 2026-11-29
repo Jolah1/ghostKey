@@ -357,9 +357,9 @@ test("Home: choose who inherits later; the heir code really opens the key", asyn
   await expect(page.getByTestId("savings-balance")).toHaveText("50,000 sats");
   await expect(page.getByTestId("checkin-row")).toHaveCount(0);
   await expect(page.getByText("Check-in overdue")).toHaveCount(0);
-  // Choosing an heir lives on Inheritance; Home has one row that leads there.
+  // Choosing an heir lives on Inheritance, in the menu.
   await expect(page.getByTestId("choose-heir")).toHaveCount(0);
-  await page.getByTestId("family-row").click();
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Inheritance" }).click();
   await expect(page.getByTestId("choose-heir")).toBeVisible();
 
   const card = page.getByTestId("choose-heir");
@@ -479,10 +479,11 @@ test("Home: an older vault switches to an heir code; GhostKey forgets the link s
   });
 
   await page.goto(`${base}/#/dashboard`);
-  // Home stays calm: a dot on the inheritance row says something needs doing.
-  await expect(page.getByTestId("family-row").getByLabel("Needs attention")).toBeVisible();
+  // Home stays calm: one reminder says something needs doing.
+  const reminder = page.getByTestId("reminder-heir-code-upgrade");
+  await expect(reminder).toContainText("Make Ada's access private");
   await expect(page.getByTestId("heir-code-notice")).toHaveCount(0);
-  await page.getByTestId("family-row").click();
+  await reminder.getByRole("button", { name: /^Make Ada's access private/ }).click();
   const card = page.getByTestId("heir-code-notice");
   await expect(card.getByText("Make Ada's access private")).toBeVisible();
   await card.getByRole("button", { name: "Switch to a code" }).click();

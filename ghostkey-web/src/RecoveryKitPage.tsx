@@ -70,7 +70,7 @@ export function RecoveryKitPage({ onNavigate }: Props) {
   return (
     <PageShell
       title="Your spare key"
-      intro="It reaches your money even without GhostKey. Keep it offline, like on a USB stick or a printout, in more than one place."
+      intro="Reaches your money even without GhostKey. Keep copies offline."
       onNavigate={onNavigate}
     >
 

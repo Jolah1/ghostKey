@@ -86,7 +86,7 @@ export const pcm: Vocab = {
       eyebrow: "We don near",
       title: "Your claim don start. Small safety wait dey",
       body1:
-        "You don do everything well, and dem dey prepare wetin dem leave for you. To protect everybody, every claim get small waiting time before dem fit collect anything.",
+        "You don do everything well. Every claim get small waiting time before dem fit collect anything.",
       body2Before:
         "We go email you once everything ready, so you no need to remember or dey check. You fit also come back ",
       body2After: " with this same link.",
@@ -131,7 +131,7 @@ export const pcm: Vocab = {
     technical: {
       showDetails: "Show technical details",
     },
-    footer: "This page come from GhostKey, a Bitcoin inheritance service. The link wey you open, dem send am because somebody wey you know set up inheritance and add your phone or email.",
+    footer: "This page come from GhostKey. Somebody wey you know name you to receive wetin dem save.",
   },
   drill: {
     bannerTitle: "This na practice run",
@@ -139,7 +139,7 @@ export const pcm: Vocab = {
     introEyebrow: "A practice run",
     introTitle: (name) =>
       name ? `Hello ${name}, somebody set something aside for you` : "Hello, somebody set something aside for you",
-    introBody1: "Dem use GhostKey make sure say if dem ever stop dey around, wetin dem save for Bitcoin go reach you. Dem ask us to show you how e dey work, today, while dem fit answer your questions.",
+    introBody1: "If dem no dey again, wetin dem save for Bitcoin go come meet you. Dem ask us make we show you how, while dem fit answer your questions.",
     introBody2: "E go take about one minute. You no need account and you no fit break anything.",
     introCta: "Show me how e dey work",
     walkthroughEyebrow: "Wetin the real day go be like",
@@ -147,14 +147,14 @@ export const pcm: Vocab = {
     walkthroughStep1Title: "1. You go get message like today",
     walkthroughStep1Body: "If dem stop to confirm say dem dey okay, we go send you link, just like the one wey you open. That part you don practice already.",
     walkthroughStep2Title: "2. Small wait dey",
-    walkthroughStep2Body: "Bitcoin itself dey enforce waiting period, and this page go show you the date. You just come back when e talk say make you come back. If dem record video message for you, e go play for here for the real day.",
+    walkthroughStep2Body: "Bitcoin dey set waiting time, and this page go show the date. You go come back that time.",
     walkthroughStep3Title: "3. The money go come straight to you",
-    walkthroughStep3Body: "You go paste address from any Bitcoin wallet for your phone, and e go arrive there. GhostKey no dey hold the money, so no company fit lose am or keep am from you.",
+    walkthroughStep3Body: "Paste address from any Bitcoin wallet, and e go land there. GhostKey no dey hold the money.",
     walkthroughFinishing: "We dey finish…",
     walkthroughFinish: "Finish the practice",
     doneEyebrow: "Practice don finish",
     doneTitle: "You don finish, and you do am well",
-    doneBody: "The person wey set this up go see say the practice work. Nothing move and nothing change. If the real day ever come, e go look exactly like wetin you just do.",
+    doneBody: "Dem go see say the practice work. Nothing move. The real day go look just like this.",
     doneClose: "You fit close this page.",
   },
   heirCode: {
@@ -189,7 +189,7 @@ export const pcm: Vocab = {
     everythingMinusFee: "Everything for this share, minus network fee",
     defaultFeeLabel: "2 sat/vB",
     someonesLeftYou: "Somebody leave something for you",
-    pageDescription: "Somebody wey you know leave you Bitcoin. Dem set up GhostKey so that if dem ever stop to check in, the link go reach you. Na wetin don happen. This page na for you.",
+    pageDescription: "Somebody wey you know leave Bitcoin for you. This page na for you.",
     advancedFee: "Advanced: change the network fee",
     feeRateLabel: "Fee rate for sat/vB (optional)",
     feeRateInvalid: "Enter whole number between 1 and 1000, or leave am empty.",
@@ -346,9 +346,9 @@ export const pcm: Vocab = {
     },
   },
   inheritPortal: {
-    eyebrow: "Inherit",
+    eyebrow: "Inheritance",
     title: "Somebody trust you with this",
-    description: "If you dey here, somebody wey you know leave something behind and trust you to look after am. We go walk you through am slowly, one step at a time. If you no get your link yet, that one normal. E go arrive by email when the time come. No account to sign in to.",
+    description: "Somebody wey you know leave something for you. We go go one step at a time. You no need account.",
     whatLinkLooksLike: "Wetin the link go be like",
     linkExample: "https://www.ghostkeyapp.com/#/claim/AbCdEf12_3456_etc…",
     linkPrivacyNote: "Your link na private and e dey work only once. No share am with anybody.",
@@ -356,10 +356,10 @@ export const pcm: Vocab = {
     linkHint: "Paste the whole link, or just the code wey dey for the end.",
     linkPlaceholder: "https://www.ghostkeyapp.com/#/claim/…",
     openIt: "Open am",
-    noLinkYet: "You no get link yet? That one normal. You go only receive one if the person wey set up the vault stop to check in. Until then, nothing dey for this site for you to do.",
+    noLinkYet: "Message never come yet? Then nothing to do here for now.",
     codeTitle: "GhostKey send you message?",
     codeLabel: "Put the code wey dey your message",
-    codeHint: "12 letters and numbers, like ABCD-EFGH-JKMN. You no need click anything for the message.",
+    codeHint: "12 letters and numbers, like ABCD-EFGH-JKMN.",
     codeButton: "Continue",
     codeWrong: "That code no match. Check am with your message, then try again.",
     codeTooMany: "You don try too many times. Wait one minute, then try again.",
@@ -387,7 +387,7 @@ export const pcm: Vocab = {
         ? `Practice don send for ${when}. ${who} never open am yet.`
         : `Practice don send. ${who} never open am yet.`,
     lineIdle: (who, noun) =>
-      `See the claim work while you dey here to help. ${who} go get clearly-marked ${noun} and walk the real steps. Nothing fit move.`,
+      `${who} go get ${noun} and try the real steps.`,
     confirmAlert: (alert) => `${alert} The message talk say you fine and say this na practice.`,
     sentNotified: (who) => `E dey on the way. You go see am here when ${who} open the link and when dem finish.`,
     sentNotNotified: (who) => `We no fit reach ${who} by ourselves. Share this practice link with dem yourself:`,

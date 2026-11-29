@@ -107,8 +107,7 @@ function Confirmed({ onNavigate }: { onNavigate: (r: Route) => void }) {
       </div>
       <h1 className="mt-6 font-display text-[32px] font-extrabold leading-[1.1] tracking-[-0.02em] text-[var(--text)]">Email confirmed</h1>
       <p className="mt-3 max-w-md text-muted">
-        Reminders will reach you here before every check-in is due.
-        Nothing else to do.
+        Your reminders will come here.
       </p>
       <div className="mt-10">
         <Button onClick={() => onNavigate("dashboard")} size="lg">

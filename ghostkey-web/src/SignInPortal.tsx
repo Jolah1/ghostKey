@@ -618,8 +618,8 @@ export function SignInPortal({
             {trustedUnlock
               ? `Signing in is your check-in. Enter the password for ${maskEmail(storedEmail)}.`
               : recoveryToken
-              ? "Enter the password you chose at setup. Your encrypted vault opens here on this device."
-              : "Enter your email and we'll send a private, one-time sign-in link. We never reveal whether an address has a vault."}
+              ? "Enter the password you chose at setup."
+              : "We'll email you a one-time sign-in link."}
           </p>
         </header>
 

@@ -124,7 +124,7 @@ export function PracticeRunPage({ onNavigate }: PageProps) {
   return (
     <ToolPage
       title="Practice a claim"
-      intro="Let your heir rehearse the real claim while you're here. No money moves, nothing changes."
+      intro="No money moves, and nothing changes."
       onNavigate={onNavigate}
     >
       {ready && meta && vault ? (
@@ -369,7 +369,6 @@ export function HeirContactPage({ onNavigate }: PageProps) {
   return (
     <ToolPage
       title={heirContactTitle(meta?.heir.name)}
-      intro="Change their contact or the way we reach them. They're only ever contacted if you stop checking in."
       onNavigate={onNavigate}
     >
       {ready && meta && ownerToken ? (
@@ -527,7 +526,7 @@ function HeirContactCard({
 
       <Field
         label={channel === "email" ? "Their email" : "Their phone number"}
-        hint="Stored encrypted. We don't message them unless you stop checking in."
+        hint="Stored encrypted."
         error={error}
       >
         <input
@@ -567,13 +566,11 @@ function HeirContactCard({
         <p className="mb-4 text-sm text-muted">
           {verifiedAt ? (
             <>
-              Confirmed: something we sent was delivered to this address on{" "}
-              {new Date(verifiedAt).toLocaleDateString()}.
+              Confirmed working on {new Date(verifiedAt).toLocaleDateString()}.
             </>
           ) : (
             <>
-              We haven't reached this address yet, so we can't promise a typo
-              would show up. A practice run confirms it.
+              Not confirmed yet. A practice claim confirms it.
             </>
           )}
         </p>

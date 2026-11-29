@@ -75,7 +75,7 @@ test("the front page: savings first, a card you can play with, and no locking un
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`${base}/#/`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Stack sats.Build your future.");
-  await expect(page.getByText("Live on Bitcoin mainnet")).toBeVisible();
+  await expect(page.getByText("Live on Bitcoin mainnet")).toHaveCount(0);
   await expect(page.getByText(/lock/i)).toHaveCount(0);
 
   // The example card: add by hand, and the heir appears only when asked.
@@ -102,7 +102,7 @@ test("the front page: savings first, a card you can play with, and no locking un
   await expect(page.getByText("passing it on is optional")).toHaveCount(0);
   await q.click();
   await expect(page.getByText(/passing it on is optional/)).toBeVisible();
-  await expect(page.locator("footer")).toContainText("Build wealth that outlives you.");
+  await expect(page.locator("footer")).toContainText("Bitcoin savings on your own key.");
 
   await settleAnimations(page);
   const results = await new AxeBuilder({ page }).analyze();
@@ -139,5 +139,5 @@ test("once locked goals are live, the page offers them", async ({ page }) => {
   const inAYear = new Date();
   inAYear.setMonth(inAYear.getMonth() + 12);
   await expect(page.getByText(inAYear.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))).toBeVisible();
-  await expect(page.getByText("Not even us.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Nobody can open it early. Not even us.")).toBeVisible();
 });

@@ -63,7 +63,7 @@ The owner can already spend at any time, so giving the owner the key path adds n
 
 ### What checking in actually does on-chain
 
-The server-side heartbeat button records a deadline reset for reminder purposes. The real on-chain check-in is a Bitcoin transaction (built by the CLI's `check-in` command) that spends the vault UTXO back into a fresh vault address with the same script. That fresh UTXO has a new confirmation count, so the heir's countdown restarts from zero.
+Signing in records a check-in on the server, for reminders and for when the heir is contacted. It doesn't touch the chain. Bitcoin's lock on each deposit counts from that deposit's confirmation; to restart it, the owner refreshes the deposit: a transaction, signed in the browser, that spends it back into the vault (#94, `/vaults/:id/refresh/signed`). GhostKey reminds the owner before a deposit's lock ends.
 
 ---
 
@@ -115,10 +115,11 @@ Chain data via `bdk_bitcoind_rpc::Emitter`.
 
 ### ghostkey-server
 
-Watch-only **for the vast majority of operations**. The server stores no
-long-term key material and cannot move funds in the steady state. There
-is one narrow exception, the password-vault heir-claim flow, covered
-in detail under [Threat model](#threat-model) below.
+Watch-only. The server stores no usable key material and never signs:
+owner sends, refreshes, upgrades and heir claims are all signed in the
+browser, and the server checks and broadcasts them. (Older vaults made
+before heir codes are the exception to "no usable key material"; see
+[Threat model](#threat-model).)
 
 SQLite tables:
 - `vaults`: descriptor pair, network, timelock, cadence, deadline, status, sealed contacts, sealed (password-wrapped) owner/heir key material, claim tokens, one-tap check-in tokens, panic-freeze state.
@@ -150,7 +151,12 @@ Heir / owner / trusted contacts are encrypted at rest with XChaCha20-Poly1305. P
 | `/vaults/:id` | GET / DELETE | Vault detail / owner-initiated removal (cascades) |
 | `/vaults/:id/address` | GET | First external receive address |
 | `/vaults/:id/balance` | GET | Confirmed + unconfirmed sats via Esplora scan |
-| `/vaults/:id/heir` | GET / PUT | Read the sealed heir profile (name/contact/channel); PUT re-seals a new contact + channel (owner-auth). Rejects a contact that doesn't fit the channel; on F2 vaults both address and channel are locked to email. |
+| `/vaults/:id/heir` | GET / PUT | Read the sealed heir profile (name/contact/channel); PUT re-seals a new contact + channel (owner-auth). Rejects a contact that doesn't fit the channel. |
+| `/vaults/:id/coins` | GET | The vault's confirmed history, coins and a fee rate, for signing in the browser (owner-auth) |
+| `/vaults/:id/send/signed` | POST | Broadcast a browser-signed send, after checking it spends only vault coins (owner-auth) |
+| `/vaults/:id/refresh/signed` | POST | Broadcast a browser-signed refresh that pays back into the vault (#94, owner-auth) |
+| `/vaults/:id/upgrade`, `/upgrade/signed` | GET / POST | Move a legacy-format vault to the standard format, one signed transaction per deposit (#389, owner-auth) |
+| `/vaults/:id/export` | GET | Public descriptors for Liana and Bitcoin Core (#387, owner-auth) |
 | `/vaults/:id/sealed-blobs` | GET | Owner-authenticated password-wrapped owner xprv + owner-token ciphertexts for signed-in tools |
 | `/vaults/:id/seal-owner-token` | POST | Re-seal owner token after creation (owner-auth) |
 | `/vaults/:id/checkin` | POST | Record heartbeat (owner-auth, once-per-period) |
@@ -165,11 +171,12 @@ response has a 200 ms minimum duration to reduce coarse timing differences; this
 a floor, not a constant-time guarantee under load.
 | `/vaults/:id/panic` | POST | Panic stop: freeze the vault for 90 days and alert the trusted contact (owner-auth) |
 | `/claim/:token` | GET | Resolve claim token → ClaimView |
-| `/claim/:token/sealed-heir` | GET | Heir xprv ciphertext (browser unwraps with HKDF(token)) |
-| `/claim/:token/heir-derivation-params` | GET | F2 server-derived heirs: vault_secret + heir email |
+| `/claim-code` | POST | Swap a typed claim code for the claim token the link carries (#393, own rate limit) |
+| `/claim/:token/sealed-heir` | GET | Heir xprv ciphertext: opened in the browser with the heir code (older vaults: with a key from the token) |
+| `/claim/:token/coins` | GET | The vault's history, for the heir's browser to sign the claim |
+| `/claim/:token/claim-signed` | POST | Broadcast the claim the heir's browser signed |
 | `/claim/:token/build-psbt` | POST | Scan chain, build unsigned claim PSBT (legacy heir flow) |
 | `/claim/:token/broadcast` | POST | Finalise + broadcast a signed claim PSBT (legacy heir flow) |
-| `/claim/:token/heir-claim` | POST | One-shot password-vault claim: server signs in-memory with heir xprv |
 
 Claim tokens: 32 random bytes, base64-url-no-pad for transport, with a SHA-256 verifier in DB, consumed atomically on successful broadcast (not on first view). Door A and browser-created guardian flows additionally keep the raw token reversibly encrypted under the server master key so the scheduler can deliver it. The `claim_token_used_at IS NULL` predicate is the CAS gate that makes the broadcast race-safe.
 
@@ -197,9 +204,8 @@ Heir claim page (`/claim/:token`): five states: loading, not found, already used
 
 | Compromised | Can do | Cannot do |
 |---|---|---|
-| GhostKey server + production master key | Record false check-ins, suppress alarms, decrypt contacts, and reconstruct current Door A claim keys now | Spend through a timelocked branch before CSV maturity; reconstruct a Door B heir key |
-| GhostKey server (during a password-vault heir claim) | Briefly hold the heir xprv in process memory for the duration of one `POST /claim/:token/heir-claim` call | Persist the xprv: never touches disk or logs; dropped at end of scope. See [Server-side signing exception](#server-side-signing-exception). |
-| GhostKey master key (`GHOSTKEY_MASTER_KEY`) + DB leak | Decrypt every sealed contact; recover stored Door A claim tokens and their sealed keys; recompute legacy F2 heir keys | Touch funds through those branches before the on-chain timelock matures; derive a Door B heir key |
+| GhostKey server + production master key | Record false check-ins, suppress alarms, decrypt contacts, and rebuild the heir key of an older vault not yet moved to an heir code | Open an heir key locked by an heir code; spend through a timelocked branch before it matures |
+| GhostKey master key (`GHOSTKEY_MASTER_KEY`) + DB leak | Decrypt every sealed contact; recover older vaults' stored claim tokens and their sealed heir keys | Open heir-code vaults' heir keys; touch funds through those branches before the on-chain timelock matures |
 | Hosted frontend, deployment account, or same-origin script compromised | Capture passwords and keys while the user creates/unlocks them; alter destinations and transactions shown in the UI | Recover secrets from a user who does not load or interact with the compromised bundle; bypass Bitcoin signature/timelock rules |
 | Heir's key (timelock active) | Nothing useful | Spend: mempool rejects as non-BIP68-final |
 | Heir's key (timelock expired, owner gone) | Claim, as intended | — |
@@ -214,39 +220,13 @@ The guarantee everything else rests on:
 
 Guardian vaults (`heir AND (g1 OR g2) AND older(N)`, for a child heir) were removed on 2026-11-25: the two-key claim kept a signing step on the server, and the shape can't be opened in Liana. The `vault_guardian_keys` table stays until the last such vault is deleted (it cascades on vault delete); the scheduler never issues a claim link for a `vault_kind = 'guardian'` row.
 
-### Server-side signing exception
+### Retired: server-side claim signing and F2 server-derived heirs
 
-The original spec was "server never signs." The password-vault flow
-relaxes that in exactly one place: `POST /claim/:token/heir-claim`. When
-an heir who never owned Bitcoin opens their claim link, their browser
-unwraps the heir xprv from the sealed blob using the claim-token KEK.
-Door A stores that token reversibly under the server master key so it
-can deliver the link; DB + master key can therefore perform the same
-unwrap before the claim. The browser then ships the
-xprv over TLS to the server, which:
+Both are gone. Heir claims are signed in the heir's browser (#390): the
+server never holds an heir xprv, even briefly. GhostKey no longer derives
+heir keys from its master key (#460); the one vault made that way has
+been claimed. The text below is kept as history.
 
-1. Reconstructs the heir-side BDK wallet from the stored descriptor.
-2. Calls `build_heir_claim` (script-path selection, `nSequence = N`).
-3. Signs in memory, broadcasts via Esplora, atomically marks the claim
-   token consumed.
-4. Drops the xprv at function exit. It is never written to disk or
-   tracing output.
-
-This is a real trust transfer. An attacker who compromises the server
-mid-call could redirect funds to an address they control. The on-chain
-trail is public, so the legitimate heir notices immediately, but the
-funds are gone. The exposure window is bounded to the seconds the call
-takes. We chose this trade-off because re-implementing Taproot
-script-path PSBT signing in the browser would add a significant chunk
-of audited Bitcoin code, and at the moment of the call the timelock has
-already matured: only the heir benefits from spending the UTXO.
-
-The legacy two-step heir flow (`build-psbt` + `broadcast`) still exists
-for heirs who own Bitcoin and want to sign with their own wallet. It is
-the default for vaults created via the CLI rather than the password
-wizard.
-
-### F2 server-derived heirs
 
 For heirs who do not own Bitcoin, the wizard offers a flow where the
 server derives the heir's BIP86 account key deterministically from
@@ -277,7 +257,5 @@ attacker and the heir's funds. Operationally that means:
 **PSBT export for hardware wallets.** The CLI signs in-process. Adding `--export-psbt` (write unsigned PSBT to disk) and `--sign-psbt` (import signed PSBT, broadcast) would support air-gapped and hardware signers. The PSBTs are already standard, so it's a CLI workflow change, not a cryptography change.
 
 **Setup from a plain address.** The wizard requires an xpub. Supporting a single receive address (watches one address, not the full wallet) would remove a barrier for beginners.
-
-**Signet end-to-end test.** The full claim flow is verified on regtest. It has not been smoke-tested on signet with real wallet software signing the heir PSBT. This must happen before any mainnet use. It is the single highest-priority remaining task.
 
 **Key rotation.** Design + operator runbook landed in [`docs/master-key-rotation.md`](./docs/master-key-rotation.md) and [`DEPLOY.md` § "Rotating the master key"](./DEPLOY.md). The implementation (per-row generation tags, dual-loaded keys, background re-encryption worker, owner-facing F2 re-vault) is tracked under #27.

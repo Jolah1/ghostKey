@@ -16,11 +16,24 @@ import {
   type ChallengeView,
   type JoinChallenge,
   type SavingsGoalView,
+  type SavingsView,
 } from "./api";
 import { Button } from "./ui";
 import { formatAmount, useUnit } from "./units";
 import { parseAmount } from "./bip21";
-import { HOLD_MONTHS, WEEK1_PRESETS, WEEK52_UNITS, challengeName, challengeStatus } from "./challenges";
+import {
+  HOLD_MONTHS,
+  WEEK1_PRESETS,
+  WEEK52_UNITS,
+  challengeName,
+  challengeStatus,
+  freshWins,
+  markWinSeen,
+  seenWins,
+} from "./challenges";
+import { StreakLine, useVaultBalance } from "./Dashboard";
+import { LockedPlansCard } from "./LockedPlansCard";
+import { SavingsCard } from "./SavingsCard";
 import { getActiveVaultId, getVaultOwnerToken } from "./vaultStore";
 
 const MONTH_LETTERS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
@@ -61,20 +74,25 @@ export function ChallengesPage({ onNavigate }: { onNavigate: (r: Route) => void 
   const ownerToken = useMemo(() => (vaultId ? getVaultOwnerToken(vaultId) : null), [vaultId]);
   const [challenges, setChallenges] = useState<ChallengeView[] | null>(null);
   const [goals, setGoals] = useState<SavingsGoalView[]>([]);
+  const [savings, setSavings] = useState<SavingsView | null>(null);
+  const [seen, setSeen] = useState<string[]>(() => seenWins());
+  const balanceState = useVaultBalance(vaultId);
   const [error, setError] = useState<string | null>(null);
 
+  // Goals and challenges load on their own, so one failing never hides
+  // the other.
   const load = useCallback(async () => {
     if (!vaultId) return;
-    try {
-      const [c, s] = await Promise.all([
-        api.getChallenges(vaultId, ownerToken),
-        api.getSavings(vaultId, ownerToken).catch(() => null),
-      ]);
-      setChallenges(c.challenges);
-      setGoals(s?.goals ?? []);
-    } catch {
-      setError("Couldn't load your challenges. Try again in a moment.");
+    const [c, sv] = await Promise.allSettled([
+      api.getChallenges(vaultId, ownerToken),
+      api.getSavings(vaultId, ownerToken),
+    ]);
+    if (sv.status === "fulfilled") {
+      setSavings(sv.value);
+      setGoals(sv.value.goals ?? []);
     }
+    if (c.status === "fulfilled") setChallenges(c.value.challenges);
+    else setError("Couldn't load your challenges. Try again in a moment.");
   }, [vaultId, ownerToken]);
 
   useEffect(() => {
@@ -85,13 +103,57 @@ export function ChallengesPage({ onNavigate }: { onNavigate: (r: Route) => void 
   const badges = (challenges ?? []).filter((c) => c.state === "done");
   const offers = OFFERS.filter((o) => !going.some((c) => c.kind === o.kind));
   const goalTitle = (id: string | null) => goals.find((g) => g.id === id)?.title ?? null;
+  const win = challenges ? freshWins(challenges, seen, new Date())[0] : undefined;
 
   return (
-    <PageShell
-      title="Challenges"
-      intro="Optional. Stop any time: nothing happens to your money and nobody is told."
-      onNavigate={onNavigate}
-    >
+    <PageShell title="Goals" onNavigate={onNavigate}>
+        {savings?.streak ? (
+          <div className="mt-2">
+            <StreakLine savings={savings} />
+          </div>
+        ) : null}
+
+        {win ? (
+          <div
+            className="mt-5 flex items-center gap-3 rounded-2xl border border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] p-4"
+            data-testid="challenge-win"
+            role="status"
+          >
+            <p className="m-0 flex-1 font-medium">You did it: {challengeName(win, goalTitle(win.goal_id))}</p>
+            <button
+              type="button"
+              onClick={() => {
+                markWinSeen(win.id);
+                setSeen(seenWins());
+              }}
+              className="min-h-11 px-2 text-sm text-muted underline-offset-2 hover:underline"
+            >
+              Nice
+            </button>
+          </div>
+        ) : null}
+
+        {vaultId && savings ? (
+          <section className="card-flat mt-5 p-5" aria-label="Your goals">
+            <SavingsCard
+              vaultId={vaultId}
+              ownerToken={ownerToken}
+              view={savings}
+              onView={(v) => {
+                setSavings(v);
+                setGoals(v.goals ?? []);
+              }}
+              balanceSat={balanceState.balance?.total_sat ?? null}
+              balanceHidden={balanceState.hidden}
+            />
+          </section>
+        ) : null}
+
+        {vaultId ? <LockedPlansCard parentId={vaultId} onNavigate={onNavigate} /> : null}
+
+        {vaultId && challenges ? (
+          <h2 className="mt-10 font-display text-lg font-bold text-[var(--text)]">Challenges</h2>
+        ) : null}
 
         {!vaultId ? (
           <p className="mt-10 text-sm text-muted">Open your dashboard first.</p>

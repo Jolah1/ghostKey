@@ -167,10 +167,10 @@ test("move to the new format: one signed transaction per deposit, to addresses w
   const seen = await mockVault(page, next);
 
   await page.goto(`${base}/#/dashboard`);
-  await page.getByTestId("upgrade-available").click();
+  await page.getByTestId("reminder-upgrade").getByRole("button", { name: /^Move to the new vault format/ }).click();
   await expect(page).toHaveURL(/#\/upgrade$/);
   await expect(page.getByRole("heading", { name: "Move to the new format" })).toBeVisible();
-  await expect(page.getByText(/would wait .* from today/)).toBeVisible();
+  await expect(page.getByText(/wait restarts/)).toBeVisible();
   await settleAnimations(page);
   const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
   expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);

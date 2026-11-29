@@ -15,39 +15,40 @@ Pre-reqs: skim [`README.md`](../README.md) for the product framing and
 
 ## 60 seconds: what is GhostKey?
 
-A Bitcoin inheritance vault. The owner picks an heir and a timeout
-(say "9 months"). As long as the owner clicks a button every so often
-("checking in"), nothing happens. If they stop clicking (they died,
-got hit by a bus, lost their phone) the heir can claim the funds
-after the timeout elapses.
+A bitcoin savings app on the owner's own key. Savings first: goals,
+streaks, and optional locked goals that Bitcoin holds until a date.
+Passing it on is optional: the owner names an heir and a wait (3 to
+12 months). Signing in is the check-in. If the owner stops signing in
+for the whole wait, the heir gets a message with a claim code and
+claims the funds.
 
 The product promise:
 
-- **The owner key stays password-protected.** For heirs, Door B is
-  strictly non-custodial; the simpler no-wallet Door A is
-  server-assisted and is explained in the claim section.
-- **You cannot lose access if you stay alive and remember your
-  password**: checking in is a button tap.
-- **Your heir cannot steal early**: a Bitcoin script enforces the
-  timer, not the server. If the server vanishes, the heir can still
-  claim (a few blocks later, but they can).
+- **The owner key stays password-protected**, sealed in the browser.
+- **The heir key is locked by a five-word heir code** that only the
+  owner and the heir know. GhostKey keeps the locked copy and hands it
+  over only after the owner goes quiet. (Older vaults made before heir
+  codes are server-assisted until they switch; see the threat model.)
+- **Your heir cannot claim early**: a Bitcoin script enforces the
+  wait, not the server. If the server vanishes, the recovery files
+  still reach the money.
 
 That last point is the whole point. Everything else is operational
-glue around a single Bitcoin transaction.
+glue around a few Bitcoin transactions.
 
 ---
 
-## 3 minutes: what happens when an owner taps "Check in"
+## 3 minutes: what happens when an owner checks in
 
-The check-in button is the most common interaction. Trace it once and
-you know how the server is wired.
+Signing in is the check-in, and it is the most common interaction.
+Trace it once and you know how the server is wired.
 
-### Step 1: the click
+### Step 1: the sign-in
 
-[`ghostkey-web/src/Dashboard.tsx`](../ghostkey-web/src/Dashboard.tsx)
-renders the dashboard. The check-in button issues
-`POST /vaults/:id/checkin` with the owner's bearer token (kept in
-`localStorage` after vault creation).
+After the password unlocks the vault,
+[`ghostkey-web/src/checkin.ts`](../ghostkey-web/src/checkin.ts)
+(`checkInAfterSignIn`) issues `POST /vaults/:id/checkin` for every
+vault this device holds, with each vault's owner bearer token.
 
 ### Step 2: the request hits the server
 

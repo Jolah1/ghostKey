@@ -2,14 +2,14 @@
  * Locking a goal, end to end in a real browser with real crypto against a
  * mocked API:
  *
- *  - Home shows "Your plans" with "+ Lock a goal" only while the server
+ *  - Goals shows "Your plans" with "+ Lock a goal" only while the server
  *    has locked goals switched on.
  *  - The flow is one step per screen (what for, how long, the promise
  *    with the unlock fee, password) and the phone's back button steps back.
  *  - The create request carries dates the server accepts, the owner's own
  *    key (from the password-sealed copy), a spare heir key that only the
  *    owner's password opens, and nothing that reaches an heir.
- *  - Home then lists the plan; its page counts down; Send refuses it.
+ *  - Goals then lists the plan; its page counts down; Send refuses it.
  *
  * Serves the built dist/ and intercepts /api/*. Prereq: `npm run build`.
  */
@@ -171,10 +171,11 @@ async function mockServer(page: Page, opts: { enabled: boolean; blobs?: Record<s
   });
 }
 
-test("Home hides locking while the server has it switched off", async ({ page }) => {
+test("Goals hides locking while the server has it switched off", async ({ page }) => {
   await mockServer(page, { enabled: false });
-  await page.goto(`${base}/#/dashboard`);
-  await expect(page.getByText("50,000", { exact: false }).first()).toBeVisible();
+  await page.goto(`${base}/#/challenges`);
+  await expect(page.getByRole("heading", { level: 1, name: "Goals" })).toBeVisible();
+  await expect(page.getByTestId("savings-card")).toBeVisible();
   await expect(page.getByTestId("your-plans")).toHaveCount(0);
 });
 
@@ -204,7 +205,7 @@ test("lock a goal: one step per screen, the owner's key, a spare heir key only t
   let body: any = null;
   await mockServer(page, { enabled: true, blobs, onCreate: (b) => (body = b) });
 
-  await page.goto(`${base}/#/dashboard`);
+  await page.goto(`${base}/#/challenges`);
   const plans = page.getByTestId("your-plans");
   await expect(plans).toBeVisible();
   await plans.getByRole("button", { name: "+ Lock a goal" }).click();
@@ -275,8 +276,12 @@ test("lock a goal: one step per screen, the owner's key, a spare heir key only t
   );
   expect(HDKey.fromExtendedKey(heirXprv, bip32Versions("signet")).publicExtendedKey).toBe(body.heir.xpub);
 
-  // Home lists it; its page counts down.
+  // Goals lists it; its page counts down.
   await page.getByRole("button", { name: "Done" }).click();
+  // Done lands on Home first; then Goals, from the menu, as a person would.
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeAttached();
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Goals" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Goals" })).toBeVisible();
   const row = page.getByTestId("your-plans").getByRole("button", { name: /School fees/ });
   await expect(row).toContainText("days left");
   await row.click();

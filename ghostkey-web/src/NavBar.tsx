@@ -26,7 +26,7 @@ interface NavItem {
  * across visits; email recovery is reserved for browsers without it.
  */
 const SIGNED_OUT_ITEMS: NavItem[] = [
-  { key: "inherit",   label: "I was left something" },
+  { key: "inherit",   label: "Claim an inheritance" },
   { key: "checkin",   label: "Sign in" },
 ];
 
@@ -34,9 +34,10 @@ const SIGNED_OUT_ITEMS: NavItem[] = [
 const SIGNED_IN_ITEMS: NavItem[] = [
   { key: "dashboard",  label: "Home" },
   { key: "activity",   label: "Activity" },
-  { key: "challenges", label: "Challenges" },
+  { key: "challenges", label: "Goals" },
   { key: "tools",      label: "Inheritance" },
-  { key: "recovery",   label: "Recovery kit" },
+  { key: "recovery",   label: "Recovery files" },
+  { key: "help",       label: "Help" },
 ];
 
 interface Props {

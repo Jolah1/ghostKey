@@ -46,7 +46,7 @@ export function FamilyTools({
   if (vault && !isClosed && !isClaiming && !heirPending && !vault.locked_until) {
     items.push({
       label: "Keep it protected",
-      desc: "See when Bitcoin's lock on each deposit ends, and refresh it",
+      desc: "Refresh your deposits' lock",
       route: "protect",
     });
   }

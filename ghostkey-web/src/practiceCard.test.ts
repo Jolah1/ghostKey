@@ -12,23 +12,22 @@ import { en } from "./vocab/en";
 describe("drillStatusLine", () => {
   it("invites a first practice when nothing was sent", () => {
     const line = drillStatusLine({}, "Fola", undefined, en.practiceCard);
-    expect(line).toContain("Fola gets a clearly-marked practice message");
-    expect(line).toContain("Nothing can move");
+    expect(line).toContain("Fola gets a practice message");
   });
 
   it("names the heir's real channel, never promising an email to a WhatsApp heir", () => {
     expect(drillStatusLine({}, "Fola", "email", en.practiceCard)).toContain(
-      "clearly-marked practice email",
+      "Fola gets a practice email",
     );
     expect(drillStatusLine({}, "Fola", "sms", en.practiceCard)).toContain(
-      "clearly-marked practice text message",
+      "Fola gets a practice text message",
     );
     expect(drillStatusLine({}, "Fola", "whatsapp", en.practiceCard)).toContain(
-      "clearly-marked practice WhatsApp message",
+      "Fola gets a practice WhatsApp message",
     );
     // Unknown channel stays honest and generic.
     expect(drillStatusLine({}, "Fola", null, en.practiceCard)).toContain(
-      "clearly-marked practice message",
+      "Fola gets a practice message",
     );
   });
 

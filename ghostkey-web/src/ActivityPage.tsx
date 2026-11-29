@@ -229,11 +229,6 @@ export function ActivityPage({
             ) : null}
           </p>
         ) : null}
-        <p className="mt-2 text-sm text-muted">
-          {showHeir
-            ? "Everything that has happened across your heirs."
-            : "Everything that has happened with your vault."}
-        </p>
 
         {!activeId ? (
           <div className="mt-10">

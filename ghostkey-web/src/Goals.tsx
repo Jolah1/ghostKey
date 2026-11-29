@@ -177,8 +177,7 @@ export function GoalsSection({
       {goals.length === 0 ? (
         <div>
           <p className="text-sm text-muted">
-            Give your savings a goal. Nothing is locked, and nothing happens if
-            you miss a date.
+            Give your savings a goal.
           </p>
           <Button size="sm" variant="ghost" className="mt-3" onClick={() => setForm({ mode: "add" })}>
             What are you saving for?

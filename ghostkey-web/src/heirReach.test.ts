@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VaultView } from "./api";
-import { heirReachNotice } from "./Dashboard";
+import { heirReachNotice } from "./heirReach";
 
 const base: Pick<VaultView, "status" | "heir_reachability" | "drill_started_at"> = {
   status: "ok",

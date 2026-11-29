@@ -112,7 +112,7 @@ export function RecoveryGuide({ onNavigate }: Props) {
                 className="underline"
                 onClick={() => onNavigate("recovery")}
               >
-                recovery kit page
+                Recovery files page
               </button>
               .
             </p>
@@ -121,8 +121,8 @@ export function RecoveryGuide({ onNavigate }: Props) {
           <Section title="The normal way: GhostKey is running">
             <p>
               When the waiting period passes, the person you named gets a
-              notification with a link. They open it, confirm a few details,
-              and finish the claim in their browser. Nothing to install,
+              message with a code. They go to the site themselves, enter the
+              code, and finish the claim in their browser. Nothing to install,
               nothing technical to learn.
             </p>
           </Section>
@@ -153,9 +153,9 @@ export function RecoveryGuide({ onNavigate }: Props) {
               and it needs no help from us.
             </p>
             <p className="text-dim">
-              A note on other tools: some popular wallets don't yet understand
-              this kind of time-locked vault, so we point to Bitcoin Core rather
-              than promise something that might not work when it matters most.
+              Vaults in the new format also open in Liana, to watch the
+              savings. See &quot;Use this vault in another wallet&quot; on the
+              Recovery files page.
             </p>
           </Section>
 

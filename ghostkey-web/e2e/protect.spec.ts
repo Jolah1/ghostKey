@@ -163,7 +163,7 @@ test("refresh a deposit: signed here, back into the vault's own change address",
   const seen = await mockVault(page, { address: change, index: 0 });
 
   await page.goto(`${base}/#/dashboard`);
-  await page.getByTestId("refresh-due").click();
+  await page.getByTestId("reminder-refresh").getByRole("button", { name: /^Keep your savings protected/ }).click();
   await expect(page).toHaveURL(/#\/protect$/);
   await expect(page.getByRole("heading", { name: "Keep it protected" })).toBeVisible();
   const list = page.getByTestId("coin-list");
@@ -175,7 +175,7 @@ test("refresh a deposit: signed here, back into the vault's own change address",
   await list.getByRole("button", { name: "Refresh" }).first().click();
 
   await expect(page.getByRole("heading", { name: "Refresh this deposit?" })).toBeVisible();
-  await expect(page.getByText(/never leaves your vault/)).toBeVisible();
+  await expect(page.getByText("It stays in your vault.")).toBeVisible();
   // The phone's back button steps back.
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Keep it protected" })).toBeVisible();

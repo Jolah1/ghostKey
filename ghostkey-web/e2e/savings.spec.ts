@@ -76,16 +76,21 @@ test("savings card: totals, then a goal with progress and pace", async ({ page }
   await mockVault(page, { overdue: false });
   await page.goto(`${base}/#/dashboard`);
 
-  // Savings lead: the headline, the balance, and one quiet check-in row.
-  // Everyday Home has no headline to read past: the savings card leads.
+  // Home is the savings hero and nothing else: balance and three buttons.
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
   await expect(page.getByText("All your savings")).toBeVisible();
   await expect(page.getByTestId("savings-balance")).toHaveText("250,000 sats");
+  await expect(page.getByTestId("savings-card")).toHaveCount(0);
+  await expect(page.getByTestId("checkin-row")).toHaveCount(0);
+
+  // The check-in status lives on Inheritance.
+  await page.goto(`${base}/#/tools`);
   await expect(page.getByTestId("checkin-row")).toContainText("You're checked in");
   await expect(page.getByTestId("checkin-row")).toContainText("Signing in keeps it that way");
-  // Who inherits is one row on Home; the details live on Inheritance.
-  await expect(page.getByTestId("family-row")).toBeVisible();
 
+  // Goals live on the Goals page.
+  await page.goto(`${base}/#/challenges`);
+  await expect(page.getByRole("heading", { level: 1, name: "Goals" })).toBeVisible();
   const card = page.getByTestId("savings-card");
 
   await card.getByRole("button", { name: "What are you saving for?" }).click();
@@ -133,7 +138,7 @@ test("savings card: totals, then a goal with progress and pace", async ({ page }
   );
 
   await settleAnimations(page);
-  const results = await new AxeBuilder({ page }).include('[data-testid="savings-hero"]').analyze();
+  const results = await new AxeBuilder({ page }).include('[data-testid="savings-card"]').analyze();
   const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(serious.map((v) => v.id)).toEqual([]);
 });
@@ -146,7 +151,7 @@ test("several goals: sort new money with a tap, type your own, and never show mo
     goals: [{ id: "g1", title: "School fees", amount_sat: 1_000_000, target_date: null, saved_sat: 200_000, created_at: now }],
     unsorted: [{ outpoint: "new:0", amount_sat: 50_000, seen_at: now }],
   });
-  await page.goto(`${base}/#/dashboard`);
+  await page.goto(`${base}/#/challenges`);
   const card = page.getByTestId("savings-card");
 
   // A second goal, typed because it isn't in the quick picks.
@@ -179,7 +184,7 @@ test("several goals: sort new money with a tap, type your own, and never show mo
   await expect(card.getByTestId("goal").nth(1)).toContainText("70,000 sats");
 
   await settleAnimations(page);
-  const results = await new AxeBuilder({ page }).include('[data-testid="savings-hero"]').analyze();
+  const results = await new AxeBuilder({ page }).include('[data-testid="savings-card"]').analyze();
   const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(serious.map((v) => v.id)).toEqual([]);
 });
@@ -195,7 +200,7 @@ test("goals never claim more than the balance", async ({ page }) => {
       { id: "g2", title: "Rent", amount_sat: null, target_date: null, saved_sat: 100_000, created_at: now },
     ],
   });
-  await page.goto(`${base}/#/dashboard`);
+  await page.goto(`${base}/#/challenges`);
   const card = page.getByTestId("savings-card");
   await expect(card.getByTestId("goal").nth(0)).toContainText("10%");
   await expect(card.getByTestId("goal").nth(1)).toContainText("50,000 sats");
@@ -252,7 +257,7 @@ test("with no saved balance, a failed lookup still says so instead of showing ze
   await expect(page.getByTestId("balance-as-of")).toHaveCount(0);
 });
 
-test("Home shows the savings streak in one line, and the best one in the details", async ({ page }) => {
+test("Goals shows the savings streak in one line, and the best one in the details", async ({ page }) => {
   await mockVault(page, {
     overdue: false,
     streak: {
@@ -263,12 +268,14 @@ test("Home shows the savings streak in one line, and the best one in the details
       period_ends_at: "2026-11-30T00:00:00+00:00",
     },
   });
+  // Not on Home: Home is the balance and three buttons.
   await page.goto(`${base}/#/dashboard`);
+  await expect(page.getByTestId("savings-balance")).toBeVisible();
+  await expect(page.getByTestId("savings-streak")).toHaveCount(0);
+  await page.goto(`${base}/#/challenges`);
   await expect(page.getByTestId("savings-streak")).toHaveText(
     "3 weeks in a row. Add any amount by Sun 29 Nov to make it 4.",
   );
-  // One green banner at the top of the savings, not a card of its own.
-  await expect(page.getByTestId("savings-hero").getByTestId("savings-streak")).toBeVisible();
   await expect(page.getByTestId("savings-best-streak")).toHaveCount(0);
   await page.getByRole("button", { name: "Savings details" }).click();
   await expect(page.getByTestId("savings-best-streak")).toHaveText("Best streak: 6 weeks in a row");

@@ -179,13 +179,12 @@ async function mock(page: import("@playwright/test").Page, opts: { challenges?: 
 
 test("start the 52-week challenge with your own week 1, and Don't touch it; stop one after asking", async ({ page }) => {
   await mock(page);
+  // Challenges live on the Goals page, reached from the menu.
   await page.goto(`${base}/#/dashboard`);
-
-  // Home invites one in a single quiet line.
-  const line = page.getByTestId("challenge-line");
-  await expect(line).toHaveText("Try a savings challenge · See");
-  await line.getByRole("button", { name: "See" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Challenges" })).toBeVisible();
+  await expect(page.getByTestId("challenge-line")).toHaveCount(0);
+  await page.goto(`${base}/#/challenges`);
+  await expect(page.getByRole("heading", { level: 1, name: "Goals" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Challenges" })).toBeVisible();
   await expectNoSerious(page);
 
   // 52 weeks, typed week 1; the plan is spelled out before starting.
@@ -225,9 +224,10 @@ test("start the 52-week challenge with your own week 1, and Don't touch it; stop
   await expect(going).toHaveCount(1);
   await expectNoSerious(page);
 
-  // Back home, the line counts what's going.
+  // Back home: the balance and three buttons, no challenge line.
   await page.getByRole("button", { name: "Back to home" }).click();
-  await expect(page.getByTestId("challenge-line")).toHaveText("1 challenge going · See");
+  await expect(page.getByTestId("savings-balance")).toBeVisible();
+  await expect(page.getByTestId("challenge-line")).toHaveCount(0);
 });
 
 test("a goal needs an amount and a date before it can be a challenge", async ({ page }) => {
@@ -252,12 +252,12 @@ test("a goal needs an amount and a date before it can be a challenge", async ({ 
   await page.getByTestId("offer-goal_by_date").getByRole("button", { name: "Start" }).click();
   await page.getByTestId("offer-goal_by_date").getByRole("button", { name: "Start challenge" }).click();
   await expect(page.getByTestId("offer-goal_by_date").getByRole("alert")).toHaveText("Pick a goal.");
-  await page.getByRole("button", { name: "School fees" }).click();
+  await page.getByTestId("offer-goal_by_date").getByRole("button", { name: "School fees" }).click();
   await page.getByTestId("offer-goal_by_date").getByRole("button", { name: "Start challenge" }).click();
   await expect.poll(() => state.joins[0]).toEqual({ kind: "goal_by_date", goal_id: "g2" });
 });
 
-test("a finished challenge: 'You did it' on Home until waved off, and a badge", async ({ page }) => {
+test("a finished challenge: 'You did it' on Goals until waved off, and a badge", async ({ page }) => {
   const done = challenge({
     kind: "hold",
     hold_months: 6,
@@ -266,18 +266,20 @@ test("a finished challenge: 'You did it' on Home until waved off, and a badge", 
     completed_at: new Date(Date.now() - 86400_000).toISOString(),
   });
   await mock(page, { challenges: [done] });
+  // Home stays the balance and three buttons.
   await page.goto(`${base}/#/dashboard`);
+  await expect(page.getByTestId("savings-balance")).toHaveText("80,000 sats");
+  await expect(page.getByTestId("challenge-win")).toHaveCount(0);
+
+  await page.goto(`${base}/#/challenges`);
   const win = page.getByTestId("challenge-win");
   await expect(win).toContainText("You did it: Don't touch it for 6 months");
-  await win.getByRole("button", { name: "See your badge" }).click();
   await expect(page.getByTestId("badge")).toContainText("Don't touch it for 6 months · finished");
-
-  await page.getByRole("button", { name: "Back to home" }).click();
-  await page.getByTestId("challenge-win").getByRole("button", { name: "Nice" }).click();
-  await expect(page.getByTestId("challenge-win")).toHaveCount(0);
+  await win.getByRole("button", { name: "Nice" }).click();
+  await expect(win).toHaveCount(0);
   // Waved off for good on this device.
   await page.reload();
-  await expect(page.getByTestId("savings-balance")).toHaveText("80,000 sats");
+  await expect(page.getByTestId("badge")).toBeVisible();
   await expect(page.getByTestId("challenge-win")).toHaveCount(0);
 });
 

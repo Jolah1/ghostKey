@@ -21,7 +21,7 @@ export const FAQS: FaqItem[] = [
   {
     q: "What happens if I lose my phone or computer?",
     home: true,
-    a: "Nothing is tied to one device. Sign in from any browser with your email and password and your savings are right there. For a deeper emergency, download your recovery file from the Recovery kit page: it reaches your money without GhostKey at all. Keep a copy somewhere safe.",
+    a: "Nothing is tied to one device. Sign in from any browser with your email and password and your savings are right there. For a deeper emergency, download your recovery file from the Recovery files page: it reaches your money without GhostKey at all. Keep a copy somewhere safe.",
   },
   {
     q: "What if I forget my password?",
@@ -69,7 +69,7 @@ export const FAQS: FaqItem[] = [
   {
     q: "What if GhostKey shuts down?",
     home: true,
-    a: "When you choose an heir, you can download a file for them that opens with their heir code. If GhostKey ever disappears, that file walks them through claiming straight from the Bitcoin network. Your own recovery file, from the Recovery kit page, does the same for you.",
+    a: "When you choose an heir, you can download a file for them that opens with their heir code. If GhostKey ever disappears, that file walks them through claiming straight from the Bitcoin network. Your own recovery file, from the Recovery files page, does the same for you.",
   },
   {
     q: "Is this a legal will?",

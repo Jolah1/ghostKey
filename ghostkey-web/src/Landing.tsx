@@ -20,7 +20,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Route } from "./App";
 import { ApiError, api } from "./api";
 import { FAQS } from "./faq";
-import { useLockedGoals, useServerNetwork } from "./features";
+import { useLockedGoals } from "./features";
 import { useTrackInView } from "./useTrackInView";
 
 interface Props {
@@ -144,7 +144,6 @@ function ArrowRight() {
 
 function Hero({ onNavigate, locked }: Props & { locked: boolean }) {
   const ref = useTrackInView("landing.section_viewed", "hero");
-  const network = useServerNetwork();
   return (
     // On a phone: headline, then the moving card, then the buttons, so the
     // card is on screen without scrolling. On a wide screen: text and
@@ -154,12 +153,6 @@ function Hero({ onNavigate, locked }: Props & { locked: boolean }) {
       className="relative mx-auto grid max-w-[1200px] grid-cols-1 items-center gap-8 px-6 pb-24 pt-10 md:pt-14 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-x-14 lg:gap-y-6"
     >
       <div className="gk-rise flex min-w-0 flex-col gap-6 lg:col-start-1 lg:row-start-1 lg:self-end">
-        {network === "bitcoin" ? (
-          <span className="inline-flex items-center gap-2.5 self-start rounded-full border border-[var(--card-outline)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-3.5 py-2 text-sm font-semibold text-[var(--accent-text)]">
-            <span className="gk-dot h-2 w-2 rounded-full bg-[var(--ok)]" />
-            Live on Bitcoin mainnet
-          </span>
-        ) : null}
         <h1 className="m-0 font-display text-[clamp(48px,6.4vw,84px)] font-extrabold leading-[0.98] tracking-[-0.035em] text-[var(--text)]">
           Stack sats.
           <br />
@@ -167,7 +160,7 @@ function Hero({ onNavigate, locked }: Props & { locked: boolean }) {
         </h1>
         <p className="m-0 max-w-[34ch] text-xl leading-relaxed text-muted">
           {locked
-            ? "Pick a goal and a date. Bitcoin keeps your savings locked until then. Nobody can open it early, not even us."
+            ? "Pick a goal and a date. Nobody can open it early. Not even us."
             : "Save toward the big things, on your own key. If you ever stop showing up, it goes to the people you choose."}
         </p>
       </div>
@@ -207,7 +200,7 @@ function Hero({ onNavigate, locked }: Props & { locked: boolean }) {
           ))}
         </ul>
         <p className="m-0 text-sm text-muted">
-          Were you left something?{" "}
+          Received an inheritance code?{" "}
           <button
             type="button"
             className="font-semibold text-[var(--accent-text)] underline-offset-2 hover:underline"
@@ -692,9 +685,6 @@ function LockCard() {
           {longDate(addMonths(months))}
         </span>
       </div>
-      <p className="m-0 text-base leading-normal text-[var(--text-body)]">
-        Nobody can open it before then. <strong className="text-accent">Not even us.</strong>
-      </p>
     </Card>
   );
 }
@@ -851,7 +841,6 @@ function FinalCTA({ onNavigate }: Props) {
     <section ref={ref} className="relative border-t border-app">
       <div className="mx-auto flex max-w-3xl flex-col items-center gap-5 px-6 py-24 text-center">
         <SectionTitle>Start your savings plan</SectionTitle>
-        <p className="m-0 text-lg text-muted">About five minutes. Free.</p>
         <button
           type="button"
           className="btn btn-primary px-7 py-4 text-[17px]"
@@ -893,7 +882,7 @@ const FOOTER_COLS: FooterCol[] = [
     links: [
       { label: "Set up a vault", href: "#/setup" },
       { label: "Sign in",         href: "#/checkin" },
-      { label: "Inherit",         href: "#/inherit" },
+      { label: "Claim an inheritance", href: "#/inherit" },
       { label: "Dashboard",       href: "#/dashboard" },
     ],
   },
@@ -996,9 +985,7 @@ function Footer() {
               <span>ghost<span className="text-accent">Key</span></span>
             </p>
             <p className="mt-3 max-w-sm text-sm text-muted">
-              Stack sats. Build your future. A bitcoin savings plan on your own
-              key, that passes to the people you choose if you stop showing up.
-              Build wealth that outlives you.
+              Bitcoin savings on your own key.
             </p>
             <NewsletterSignup />
           </div>

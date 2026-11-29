@@ -803,7 +803,7 @@ async fn send_claim_ready_notices(state: &AppState) -> anyhow::Result<()> {
             let site = site_name(&base);
             format!(
                 "Pick up where you left off: go to {site} yourself, tap \
-                 \"I was left something\" and enter your code again:\n\n\
+                 \"Claim an inheritance\" and enter your code again:\n\n\
                  {code}\n\n\
                  Or open:\n\n{base}/#/claim/{token}"
             )
@@ -2733,7 +2733,7 @@ async fn enqueue_claim_link(
              A message like this can look like a scam, and you are right to \
              be careful. You don't need to click anything in it. When you are \
              ready, go to {site} yourself (type it, or search for GhostKey), \
-             tap \"I was left something\", and enter this code:\n\n\
+             tap \"Claim an inheritance\", and enter this code:\n\n\
              {code}\n\n\
              Or, if you prefer, open this link on any phone or computer:\n\n\
              {claim_url}\n\n\
@@ -2748,7 +2748,7 @@ async fn enqueue_claim_link(
             "Hello {heir_name}, {sms_opener} and asked us to reach you if \
              they ever stopped checking in. A message like this can look \
              like a scam, so you don't need to click anything: go to {site} \
-             yourself, tap \"I was left something\" and enter {code}. Or \
+             yourself and enter {code}. Or \
              open:\n\n{claim_url}\n\nYou don't need an account. {never_ask}",
             never_ask = notifier::NEVER_ASK_SHORT,
         ),
@@ -3970,7 +3970,7 @@ mod tests {
 
         let body = queued_body(&pool, "vault-code", "claim_link").await;
         assert!(body.contains(&code), "{body}");
-        assert!(body.contains("I was left something"), "{body}");
+        assert!(body.contains("Claim an inheritance"), "{body}");
         assert!(body.contains(&format!("#/claim/{token}")), "{body}");
         // The code comes before the link.
         assert!(body.find(&code).unwrap() < body.find("#/claim/").unwrap());
