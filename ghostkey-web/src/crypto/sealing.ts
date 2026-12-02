@@ -20,21 +20,16 @@
  *
  *      When the heir clicks the link, their browser reads the token
  *      from the URL fragment, then uses it in token-authenticated API
- *      paths to fetch the sealed blob. It unwraps the heir xprv locally
- *      and POSTs both the destination address and xprv to the claim
- *      endpoint. The server uses the xprv only in memory to sign the
- *      BDK-built PSBT, broadcasts, and discards it. The xprv is never
- *      written to disk or application logs.
+ *      paths to fetch the sealed blob. It unwraps the heir xprv locally,
+ *      signs the claim in the browser (ghostkey-core in wasm), and POSTs
+ *      only the signed transaction to `/claim/:token/claim-signed`. The
+ *      heir xprv never leaves the browser. The old route that took the
+ *      xprv and signed on the server was removed in #450.
  *
- *      Why does the heir's xprv touch the server at all? Two reasons:
- *      (a) the server already has the Esplora connection, the BDK
- *      wallet, and the proven script-path PSBT builder — re-implementing
- *      Taproot script-path signing in the browser is a security
- *      footgun we don't need; (b) by the time this transit happens,
- *      the on-chain timelock has fully matured — meaning *only the
- *      heir's key* can spend, so even a hostile server can't redirect
- *      funds without leaving a public trail at a Bitcoin address
- *      nobody else can produce.
+ *      Heir-code vaults (the default since November 2026) seal the heir
+ *      xprv under an Argon2id key from the five-word heir code instead
+ *      (`heirCode.ts`), so the server cannot open it even with the
+ *      master key. Claiming is the same: unwrap and sign in the browser.
  *
  * Cipher: XChaCha20-Poly1305 (24-byte nonce, 16-byte tag). Same family
  * the server uses today for heir contacts (`crates/ghostkey-server/

@@ -164,7 +164,7 @@ scheduled delivery:
   `/vaults/:id/checkin-from-link/:token`.
 - **Claim token**: minted when a vault enters `alarmed`, sent to
   the heir over email / SMS / WhatsApp. The hash is the CAS gate
-  that makes the one-shot heir-claim race-safe
+  that makes the heir's claim race-safe
   (`claim_token_used_at IS NULL` predicate in
   [`psbt_routes.rs`](../crates/ghostkey-server/src/psbt_routes.rs)).
 
@@ -296,36 +296,35 @@ still needs that password to spend through the owner branch.
   server and web tests separately lock in the Door A reconstructability
   and Door B no-secret-storage invariants.
 
-### D2. Password-vault signing and custody exposure
-The server-signing path is
-`POST /claim/:token/heir-claim`: the browser unwraps the heir xprv
-from the URL-fragment-derived KEK, ships it over TLS, the server
-holds it in process memory for the duration of one call, signs and
-broadcasts, then drops it. The xprv is never written to disk or
-tracing output; it lives in the function-scope variable and goes out
-of scope when the handler returns.
+### D2. Every signature is made in the browser; the server only broadcasts
+The owner's send, refresh and upgrade, and the heir's claim, are all
+signed in the user's browser by `ghostkey-core` compiled to wasm
+(`ghostkey-web/src/kit/signer.ts`). The browser unseals the key
+(owner: Argon2id from the password; heir: the claim token or the heir
+code), signs, and POSTs only the signed transaction
+(`/vaults/:id/send/signed`, `/vaults/:id/refresh/signed`,
+`/vaults/:id/upgrade/signed`, `/claim/:token/claim-signed`). The server
+checks the transaction and broadcasts it. No route accepts a private
+key or a password; the routes that took a key and signed on the server
+were removed in #450.
 
-The plaintext submitted during a legitimate call is bounded to that
-call. The broader Door A custody exposure is not: DB + master key can
-recover the stored token and sealed heir xprv before the call. CSV
-controls when that reconstructed key can spend, not when it can be
-reconstructed. The trade-off:
-
-- A *compromised* server during that call could redirect the
-  matured-timelock UTXO to an attacker-controlled address. The
-  on-chain trail is public, so the real heir notices immediately,
-but the funds are gone.
-- We chose this trade-off because re-implementing Taproot script-
-  path PSBT signing in the browser would add a significant chunk
-  of audited Bitcoin code, and at the moment of this call the
-  timelock has already matured, so only the heir benefits from
-  spending the UTXO.
-- Lives at:
-  [`crates/ghostkey-server/src/psbt_routes.rs`](../crates/ghostkey-server/src/psbt_routes.rs)
-  → `heir_claim`.
-- Verified: [ ] `grep -rn "heir_xprv" crates/ghostkey-server/src/`
-  produces only the one handler scope; no persistence layer
-  references the variable.
+- A compromised server cannot sign. It can refuse to broadcast, or
+  serve wrong chain data or wrong vault details. The owner's browser
+  signs against the vault descriptors it pinned the first time it saw
+  the vault (`vaultUpgrade.ts` → `trustedDescriptors`), so a server
+  compromised after that cannot point change at a different script. A
+  browser seeing the vault for the first time trusts the server's
+  descriptors once (trust on first use; see `depositCheck.ts`).
+- What remains is the delivered code: whoever controls the JavaScript
+  the browser runs can read a key at the moment it is unsealed. See R13.
+- Older vaults made with an emailed claim link (Door A) keep one custody
+  exposure that is not about signing: DB + master key can recover the
+  stored claim token and so the sealed heir xprv (A2). The timelock
+  controls when that key can spend, not when it can be recovered.
+  Heir-code vaults do not have this exposure.
+- Verified: `grep -rn "heir_xprv" crates/ghostkey-server/src/` finds
+  only the sealed ciphertext columns and `get_sealed_heir_xprv`, which
+  returns ciphertext.
 
 ### D3. Att-2 / Att-3 with the DB but no master key cannot read contact PII
 All heir / owner / trusted-contact rows are XChaCha20-Poly1305
@@ -497,10 +496,7 @@ intent.
   owner-facing F2 re-vault) is GitHub issue #27.
 
 ### R2. Server-side signing window in the password-vault claim
-See D2 above. A compromised server during one specific call can
-redirect the matured-timelock UTXO. Window is bounded to the seconds
-the handler takes. Mitigation: structural: no key persistence; only
-the live heir benefits from spending the UTXO post-timelock.
+> **Removed (#450).** The server no longer signs anything; see D2. The heir's claim is signed in the browser and only the signed transaction reaches the server.
 
 ### R3. The notifier can read contact PII while the master key is loaded
 The notifier worker decrypts heir / owner contact rows to populate
@@ -697,10 +693,7 @@ Things this document does not yet resolve. Reviewers, please prioritise
 poking at these.
 
 ### Q1. Should the password-vault one-shot claim disappear after a mainnet review?
-The trade-off in D2 / R2 is defensible for the alpha audience
-("heirs who don't own Bitcoin"). It may not be defensible for
-mainnet at scale. Should the manual-PSBT legacy path become the
-default and the one-shot claim opt-in, or vice versa, after review?
+> **Answered (#450).** The claim that sent the heir's key to the server is gone. The heir signs in the browser; the manual-PSBT path stays for legacy vaults.
 
 ### Q2. Is per-IP keying enough for `/claim/:token/*`?
 Issue #25's PR mentions that the claim-flow rate limiter keys on

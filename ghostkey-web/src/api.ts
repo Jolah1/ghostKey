@@ -993,11 +993,6 @@ export const api = {
    *  Public; used to fund a freshly-created vault. */
   getVaultAddress: (id: string) =>
     request<VaultAddressView>(`/vaults/${id}/address`),
-  /** Owner spend: server signs with the transiently-POSTed account
-   *  xprv (unsealed in this browser by the password — see
-   *  crypto/sealing.ts) and broadcasts. Omit amount_sat to send the
-   *  whole balance. The xprv is held in server memory only for the
-   *  duration of the call; same contract as the heir claim. */
   /** Owner-only: the vault's confirmed history, block height and a
    *  suggested fee, so this browser can build and sign a send itself
    *  (#442). No keys involved. */
