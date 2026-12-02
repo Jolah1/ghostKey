@@ -21,8 +21,8 @@ interface NavItem {
 /**
  * Signed out: the visitor's jobs are set up / sign in / inherit —
  * the dashboard would only bounce them to the password prompt.
- * Signed in: "Sign in" disappears (they already did). Home is the
- * savings dashboard; Family is the inheritance side (the tools page). The trusted-device credential persists
+ * Signed in: "Sign in" disappears (they already did). Dashboard is
+ * the savings home; the logo goes to the front page; Family is the inheritance side (the tools page). The trusted-device credential persists
  * across visits; email recovery is reserved for browsers without it.
  */
 const SIGNED_OUT_ITEMS: NavItem[] = [
@@ -32,7 +32,7 @@ const SIGNED_OUT_ITEMS: NavItem[] = [
 
 // Inherit is for heirs, not savers: it stays in the website footer.
 const SIGNED_IN_ITEMS: NavItem[] = [
-  { key: "dashboard",  label: "Home" },
+  { key: "dashboard",  label: "Dashboard" },
   { key: "activity",   label: "Activity" },
   { key: "challenges", label: "Goals" },
   { key: "tools",      label: "Inheritance" },
