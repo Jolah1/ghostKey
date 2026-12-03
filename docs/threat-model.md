@@ -733,9 +733,17 @@ Source: [`crypto/passkey.ts`](../ghostkey-web/src/crypto/passkey.ts),
   it's you"; the password isn't offered there. It shows only when Face ID
   can't open this vault on this phone (no PRF, or the key it holds is
   stale), so nobody is locked out. Turning it off is in Settings.
-- Turning it off in Settings, or removing the last vault from the device,
-  deletes the copy and asks the browser to forget the passkey where it
-  supports that.
+- Two accounts on one phone: each owner gets its own passkey and its own
+  sealed copy, keyed by the owner email hash and bound to it by the HKDF
+  salt, so one account's Face ID can't open the other's. The sign-in page
+  lists every account the phone knows and opens either one there, with no
+  email link. "Switch account" in Settings locks every account's sign-in
+  pass first, so only one is open at a time. Whoever passes the phone's
+  own user verification can open any account with Face ID on there, the
+  same residual risk as above.
+- Turning it off in Settings, closing an account's last vault, or removing
+  the last vault from the device deletes that copy and asks the browser to
+  forget the passkey where it supports that.
 - Verified: `src/crypto/passkey.test.ts` (round trip, wrong owner, wrong
   passkey, no PRF, cancelled) and `e2e/passkey.spec.ts` (real Chrome with
   a virtual authenticator: offer, unlock and a browser-signed send with no

@@ -60,10 +60,13 @@ import {
   sealWithKey,
   unsealOwner,
 } from "./crypto/sealing";
+import { accountLabels, maskEmail } from "./accountLabel";
 import {
   getAllVaultMetas,
+  getKnownAccounts,
   getTrustedVaultId,
   getVaultMeta,
+  knownAccountFor,
   getVaultOwnerToken,
   saveVaultMeta,
   saveVaultCredentialLock,
@@ -91,14 +94,6 @@ const PLACEHOLDER_OWNER_TOKEN = "ghostkey-placeholder-owner-token-v1";
 function heirNameFromLabel(label: string | null): string {
   const m = label?.match(/^(.+?)'s (?:share|inheritance)$/i);
   return m ? m[1] : "Heir";
-}
-
-/** "jo•••@gmail.com" — enough for the owner to recognise themselves
- *  without printing the full address on a lock screen. */
-function maskEmail(address: string): string {
-  const at = address.indexOf("@");
-  if (at <= 0) return address;
-  return `${address.slice(0, Math.min(2, at))}•••${address.slice(at)}`;
 }
 
 interface Props {
@@ -149,7 +144,13 @@ export function SignInPortal({
   // Not getActiveVaultId(): the pointer can be dropped while this device
   // still holds usable credentials, and reading it made a known device ask
   // for an email link as though it were new.
-  const localVaultId = localUnlock ? getTrustedVaultId() : null;
+  // Every account this phone can open, the last one used first. Two
+  // accounts on one phone both show, and either opens without an email.
+  const accounts = localUnlock ? getKnownAccounts() : [];
+  const [chosenEmail, setChosenEmail] = useState<string | null>(null);
+  const chosen =
+    (chosenEmail ? accounts.find((a) => a.email === chosenEmail) : null) ?? accounts[0] ?? null;
+  const localVaultId = localUnlock ? (chosen?.vaultId ?? getTrustedVaultId()) : null;
   const localMeta = localVaultId ? getVaultMeta(localVaultId) : null;
   const localLock = localMeta?.ownerTokenLock ?? null;
   // A vault set up before the trusted-device lock shipped has no encrypted
@@ -176,6 +177,8 @@ export function SignInPortal({
   // Some phones (Safari) need a second Face ID to finish, and only
   // straight after a tap: this resolves from the "Confirm" tap.
   const confirmTap = useRef<(() => void) | null>(null);
+  // Face ID has started by itself for this account (once per account).
+  const autoFaceId = useRef(false);
   useEffect(
     () => () => {
       for (const k of offerKeks.current?.values() ?? []) k.fill(0);
@@ -189,6 +192,17 @@ export function SignInPortal({
     offerKeks.current = null;
     setPhase({ kind: "done" });
     onUnlock?.();
+  }
+
+  /** Pick another account this phone knows. Its Face ID starts by itself. */
+  function chooseAccount(address: string) {
+    setChosenEmail(address);
+    setUseEmailLink(false);
+    setUsePasswordHere(false);
+    setPassword("");
+    setError(null);
+    setPhase({ kind: "idle" });
+    autoFaceId.current = false;
   }
 
   async function turnOnFaceId() {
@@ -249,6 +263,12 @@ export function SignInPortal({
     }
     if (!/^.+@.+\..+$/.test(email.trim())) {
       setError("That email looks off. Double-check it.");
+      return;
+    }
+    // This phone already knows that account: open it here, no email.
+    const known = localUnlock ? knownAccountFor(email) : null;
+    if (known) {
+      chooseAccount(known.email);
       return;
     }
     setPhase({ kind: "looking" });
@@ -437,6 +457,8 @@ export function SignInPortal({
       if (!tokens[localVaultId] || !unlockVaultCredentials(tokens)) {
         throw new Error("The saved credential could not be restored.");
       }
+      // Open the account that was picked, not whichever was used last.
+      setActiveVaultId(localVaultId);
       // Signing in, with the password or Face ID, counts as a check-in.
       void checkInAfterSignIn();
       if (offerKeks.current) {
@@ -477,7 +499,6 @@ export function SignInPortal({
   // Face ID starts by itself when the page opens (Safari allows it
   // without a tap since iOS 17.4). Once: after a cancel, "Sign in" tries
   // again. A page opened in the background waits until it's on screen.
-  const autoFaceId = useRef(false);
   useEffect(() => {
     if (!faceIdUnlock || autoFaceId.current) return;
     const go = () => {
@@ -489,7 +510,7 @@ export function SignInPortal({
     document.addEventListener("visibilitychange", go);
     return () => document.removeEventListener("visibilitychange", go);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [faceIdUnlock]);
+  }, [faceIdUnlock, storedEmailHash]);
 
   async function openVault(v: FoundVault, blobs: SealedBlobsView) {
     setPhase({ kind: "unsealing", vaultId: v.id, progress: 0 });
@@ -783,12 +804,25 @@ export function SignInPortal({
             {faceIdUnlock
               ? "Signing in is your check-in."
               : trustedUnlock
-              ? `Signing in is your check-in. Enter the password for ${maskEmail(storedEmail)}.`
+              ? accounts.length > 1
+                ? "Signing in is your check-in."
+                : `Signing in is your check-in. Enter the password for ${maskEmail(storedEmail)}.`
               : recoveryToken
               ? "Enter the password you chose at setup."
               : "We'll email you a one-time sign-in link."}
           </p>
         </header>
+
+        {trustedUnlock && accounts.length > 1 ? (
+          <AccountList
+            labels={accountLabels(accounts.map((a) => a.email))}
+            selected={accounts.indexOf(chosen!)}
+            disabled={phase.kind !== "idle"}
+            onPick={(i) => {
+              if (accounts[i] !== chosen) chooseAccount(accounts[i].email);
+            }}
+          />
+        ) : null}
 
         <form
           onSubmit={(e) => {
@@ -986,5 +1020,48 @@ export function SignInPortal({
         )}
       </div>
     </main>
+  );
+}
+
+/** The accounts this phone knows. Tapping one opens it here, no email. */
+function AccountList({
+  labels,
+  selected,
+  disabled,
+  onPick,
+}: {
+  labels: string[];
+  selected: number;
+  disabled: boolean;
+  onPick: (index: number) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label="Account" className="mt-8 grid gap-2" data-testid="accounts">
+      {labels.map((label, i) => {
+        const on = i === selected;
+        return (
+          <button
+            key={label}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            disabled={disabled && !on}
+            onClick={() => onPick(i)}
+            className={`flex min-h-14 w-full items-center justify-between rounded-xl border px-4 text-left text-base font-semibold transition-colors ${
+              on
+                ? "border-[var(--accent)] bg-surface text-[var(--text)]"
+                : "border-app text-muted hover:text-[var(--text)]"
+            }`}
+          >
+            <span className="truncate">{label}</span>
+            {on ? (
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-[var(--accent-text)]">
+                <path d="M5 12l5 5 9-10" />
+              </svg>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
   );
 }

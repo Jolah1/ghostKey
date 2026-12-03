@@ -17,8 +17,11 @@ import { passkeyErrorMessage } from "./unlockErrors";
 import { useActiveVault } from "./useActiveVault";
 import {
   getAllVaultMetas,
+  getKnownAccounts,
   getVaultOwnerToken,
   getVaultsByGroup,
+  hasLockedVaultCredential,
+  lockAllCredentials,
   removeVaultMeta,
   setActiveVaultId,
   type VaultMeta,
@@ -107,10 +110,25 @@ export function SettingsPage({ onNavigate }: { onNavigate: (r: Route) => void })
         {passkeySupported() ? (
           <Row label="Face ID" value={faceIdOn ? "On" : "Off"} onClick={() => setStep("faceid")} testId="settings-faceid" />
         ) : null}
+        {getKnownAccounts().length > 1 ? (
+          <Row label="Switch account" onClick={switchAccount} testId="settings-switch" />
+        ) : null}
         <Row label="Close this vault" onClick={() => setStep("close")} testId="settings-close" />
       </div>
     </PageShell>
   );
+}
+
+/** Sign out every account on this phone and open the sign-in screen,
+ *  which lists them all, with the next account picked (with two, the
+ *  other one), so its Face ID starts and not this one's. A reload so the
+ *  app reads the locked state. */
+function switchAccount() {
+  const [, next] = getKnownAccounts();
+  lockAllCredentials();
+  if (next) setActiveVaultId(next.vaultId);
+  window.location.hash = "#/checkin";
+  window.location.reload();
 }
 
 /* --------------------------------- Face ID -------------------------------- */
@@ -155,7 +173,7 @@ function FaceIdSetting({
           variant="ghost"
           data-testid="faceid-off"
           onClick={() => {
-            disablePasskey();
+            disablePasskey(emailHash);
             setPhase("idle");
             setError(null);
             onChange(false);
@@ -356,8 +374,19 @@ function CloseVault({
     }
     setBusy(false);
     const elsewhere = getAllVaultMetas();
+    // Nothing of this account is left on the phone: neither is its Face ID.
+    const ownerHash = hashEmailForLookup(meta.owner.address);
+    if (!elsewhere.some((m) => hashEmailForLookup(m.owner.address) === ownerHash)) {
+      disablePasskey(ownerHash);
+    }
     if (elsewhere.length > 0) {
       setActiveVaultId(elsewhere[0].id);
+      if (hasLockedVaultCredential(elsewhere[0].id)) {
+        // Another account's vault, still signed out: show its sign-in.
+        window.location.hash = "#/checkin";
+        window.location.reload();
+        return;
+      }
       onNavigate("dashboard");
       return;
     }
