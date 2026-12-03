@@ -198,6 +198,32 @@ pub enum NotificationKind {
 }
 
 impl NotificationKind {
+    /// Mail that only ever goes to the owner, so it may greet them by
+    /// name. `ClaimOpened` is left out: the same kind also reaches the
+    /// trusted contact, who must never get the owner's greeting.
+    fn greets_owner(self) -> bool {
+        matches!(
+            self,
+            NotificationKind::AlarmOwner
+                | NotificationKind::PreDeadlineReminder
+                | NotificationKind::AlarmEscalation
+                | NotificationKind::ContactVerification
+                | NotificationKind::DrillCompleted
+                | NotificationKind::Welcome
+                | NotificationKind::Funded
+                | NotificationKind::Received
+                | NotificationKind::OwnerSend
+                | NotificationKind::OwnerRecovery
+                | NotificationKind::HeirUnreachable
+                | NotificationKind::SavingsReminder
+                | NotificationKind::ChallengeDone
+                | NotificationKind::CheckinRhythm
+                | NotificationKind::LockedUnlocked
+                | NotificationKind::LockedHeirDate
+                | NotificationKind::RefreshDue
+        )
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             NotificationKind::ClaimLink => "claim_link",
@@ -536,6 +562,32 @@ struct DraftPayload {
 
 /// Enqueue a notification. Encrypts the payload with the per-vault
 /// key and inserts a pending row. The worker picks it up later.
+/// The owner's name, as they gave it at setup ("Your name, as they know
+/// you"), for greeting them. `None` when they didn't give one.
+pub(crate) async fn owner_name(pool: &SqlitePool, vault_id: &str) -> Option<String> {
+    crate::scheduler::load_heir_intro_db(pool, vault_id)
+        .await?
+        .from_name
+}
+
+/// Put the owner's name into a plain greeting: "Hi," becomes "Hi Ade,",
+/// "Hello," becomes "Hello Ade,". Anything else, or no usable name,
+/// stays as it is.
+pub(crate) fn greet_by_name(body: &str, name: Option<&str>) -> String {
+    let name = name
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && n.chars().count() <= 40 && !n.contains(['\n', '\r']));
+    let Some(name) = name else {
+        return body.to_string();
+    };
+    for word in ["Hi", "Hello"] {
+        if let Some(rest) = body.strip_prefix(word).and_then(|r| r.strip_prefix(',')) {
+            return format!("{word} {name},{rest}");
+        }
+    }
+    body.to_string()
+}
+
 pub async fn enqueue(
     pool: &SqlitePool,
     vault_id: &str,
@@ -562,6 +614,15 @@ pub async fn enqueue(
             "DEMO MODE notification (no real delivery): to={recipient} | {subject} | {body}"
         );
     }
+
+    // "Hi," becomes "Hi Ade," on the owner's own mail.
+    let named;
+    let body = if kind.greets_owner() {
+        named = greet_by_name(body, owner_name(pool, vault_id).await.as_deref());
+        named.as_str()
+    } else {
+        body
+    };
 
     let recipient_sealed = seal_for_vault(vault_id, recipient.as_bytes())?;
     let subject_sealed = seal_for_vault(vault_id, subject.as_bytes())?;
@@ -2521,5 +2582,136 @@ mod tests {
         assert_eq!(message_id_domain("nonsense"), "ghostkey.invalid");
         assert_eq!(message_id_domain(""), "ghostkey.invalid");
         assert_eq!(message_id_domain("a@"), "ghostkey.invalid");
+    }
+
+    // ---- Greeting the owner by name ----------------------------------
+
+    #[test]
+    fn a_plain_greeting_gets_the_owner_name() {
+        assert_eq!(greet_by_name("Hi,\n\nBody", Some("Ade")), "Hi Ade,\n\nBody");
+        assert_eq!(
+            greet_by_name("Hello,\n\nBody", Some(" Ade ")),
+            "Hello Ade,\n\nBody"
+        );
+    }
+
+    #[test]
+    fn no_name_or_no_plain_greeting_leaves_the_text_alone() {
+        assert_eq!(greet_by_name("Hi,\n\nBody", None), "Hi,\n\nBody");
+        assert_eq!(greet_by_name("Hi,\n\nBody", Some("  ")), "Hi,\n\nBody");
+        assert_eq!(
+            greet_by_name("Hello Ada,\n\nBody", Some("Ade")),
+            "Hello Ada,\n\nBody"
+        );
+        assert_eq!(greet_by_name("Highlights,\n", Some("Ade")), "Highlights,\n");
+        // A name that would break the line isn't used.
+        assert_eq!(greet_by_name("Hi,\nx", Some("A\nB")), "Hi,\nx");
+    }
+
+    async fn stored_body(pool: &SqlitePool, vault_id: &str, kind: &str) -> String {
+        let (ct, nn): (String, String) = sqlx::query_as(
+            "SELECT body_ciphertext, body_nonce FROM notifications WHERE vault_id = ? AND kind = ?",
+        )
+        .bind(vault_id)
+        .bind(kind)
+        .fetch_one(pool)
+        .await
+        .expect("queued");
+        String::from_utf8(
+            open_for_vault(
+                vault_id,
+                &crate::crypto::SealedContact {
+                    ciphertext_b64: ct,
+                    nonce_b64: nn,
+                },
+            )
+            .expect("open"),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn owner_mail_greets_by_name_and_heir_mail_never_does() {
+        let pool = notif_pool("vault-named").await;
+        let intro =
+            crate::crypto::seal_for_vault("vault-named", br#"{"from_name":"Ade","note":null}"#)
+                .expect("seal intro");
+        sqlx::query(
+            "UPDATE vaults SET heir_intro_ciphertext = ?, heir_intro_nonce = ? WHERE id = ?",
+        )
+        .bind(&intro.ciphertext_b64)
+        .bind(&intro.nonce_b64)
+        .bind("vault-named")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let owner = "Hi,\n\nHere's your link to sign in.";
+        enqueue(
+            &pool,
+            "vault-named",
+            NotificationKind::OwnerRecovery,
+            Channel::Email,
+            "o@example.com",
+            "s",
+            owner,
+        )
+        .await
+        .unwrap();
+        assert!(stored_body(&pool, "vault-named", "owner_recovery")
+            .await
+            .starts_with("Hi Ade,\n"));
+
+        // The heir's and the trusted contact's mail stay as written.
+        let heir = "Hello,\n\nSomething for you.";
+        enqueue(
+            &pool,
+            "vault-named",
+            NotificationKind::ClaimLink,
+            Channel::Email,
+            "h@example.com",
+            "s",
+            heir,
+        )
+        .await
+        .unwrap();
+        assert_eq!(stored_body(&pool, "vault-named", "claim_link").await, heir);
+        let contact = "Hi,\n\nA claim started.";
+        enqueue(
+            &pool,
+            "vault-named",
+            NotificationKind::ClaimOpened,
+            Channel::Email,
+            "t@example.com",
+            "s",
+            contact,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            stored_body(&pool, "vault-named", "claim_opened").await,
+            contact
+        );
+    }
+
+    #[tokio::test]
+    async fn owner_mail_without_a_name_says_hi() {
+        let pool = notif_pool("vault-unnamed").await;
+        let owner = "Hi,\n\nHere's your link to sign in.";
+        enqueue(
+            &pool,
+            "vault-unnamed",
+            NotificationKind::OwnerRecovery,
+            Channel::Email,
+            "o@example.com",
+            "s",
+            owner,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            stored_body(&pool, "vault-unnamed", "owner_recovery").await,
+            owner
+        );
     }
 }
