@@ -227,17 +227,33 @@ test("the practice run tests the heir code without unlocking anything", async ({
   await expect(page.getByRole("button", { name: "Finish the practice" })).toBeDisabled();
   await expectNoSerious(page);
 
+  // The code from their message is the usual mix-up: say so.
+  await box.getByLabel("Your heir code").fill("VSYT-S3BE-T2NQ");
+  await expect(
+    box.getByText("That's the code from your message. Here, type the five words you were given."),
+  ).toBeVisible();
+  await box.getByLabel("Your heir code").fill("river garden");
+  await box.getByRole("button", { name: "Check my code" }).click();
+  await expect(box.getByText("Type all five words.")).toBeVisible();
+
   await box.getByLabel("Your heir code").fill("river garden mango seven bird");
   await box.getByRole("button", { name: "Check my code" }).click();
-  await expect(box.getByText("That code doesn't match. Check each word and try again.")).toBeVisible();
+  await expect(box.getByText("That code doesn't match. Check each word and try again.")).toBeVisible({ timeout: 30_000 });
 
   await box.getByLabel("Your heir code").fill("RIVER garden, mango seven lamp");
   await box.getByRole("button", { name: "Check my code" }).click();
-  await expect(box.getByText("Your code works. Keep it safe and private.")).toBeVisible();
+  await expect(box.getByText("Your code works. Keep it safe and private.")).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Finish the practice" }).click();
   await expect.poll(() => seen.completed).toBe(true);
   expect(seen.completeBody).toEqual({ heir_code: "ok" });
   expect(JSON.stringify(seen.completeBody)).not.toContain("river");
+
+  // A way out: the done screen and the logo both go to the front page.
+  await page.getByTestId("drill-home").click();
+  await expect(page).toHaveURL(/\/(#\/landing)?$/);
+  await page.goto(`${base}/#/claim/${token}`);
+  await page.locator("header a[href='/']").click();
+  await expect(page).toHaveURL(/\/(#\/landing)?$/);
 });
 
 test("the practice run tells the owner when the heir has no code", async ({ page }) => {

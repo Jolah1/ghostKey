@@ -140,6 +140,10 @@ export interface HeirCodeVocab {
   hint: string;
   placeholder: string;
   wrong: string;
+  /** They typed the code from their message, not the five words. */
+  messageCode: string;
+  /** Fewer than five words. */
+  fiveWords: string;
   unlock: string;
   checking: (pct: number) => string;
   claimTitle: string;
@@ -175,6 +179,7 @@ export interface DrillVocab {
   doneEyebrow: string;
   doneTitle: string;
   doneBody: string;
+  /** The button home after a finished practice. */
   doneClose: string;
 }
 

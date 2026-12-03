@@ -38,6 +38,12 @@ export function useHeirCode(): HeirCodeState | null {
   return useContext(HeirCodeContext);
 }
 
+/** The claim or practice code from the heir's message: 12 letters and
+ *  numbers in three groups, like ABCD-EFGH-JKMN. Not the heir code. */
+export function looksLikeMessageCode(input: string): boolean {
+  return /^[a-z0-9]{4}[-\s]?[a-z0-9]{4}[-\s]?[a-z0-9]{4}$/i.test(input.trim());
+}
+
 /**
  * Ask for the code and check it. `check` gets the code's key and throws
  * if it doesn't open what it should; only then is the key kept.
@@ -57,9 +63,16 @@ export function HeirCodeEntry({
   const [error, setError] = useState<string | null>(null);
   if (!ctx) return null;
   const ready = looksLikeHeirCode(code);
+  // The code from their message (ABCD-EFGH-JKMN) is the usual mix-up:
+  // say so as they type, instead of a button that does nothing.
+  const messageCode = looksLikeMessageCode(code);
 
   async function onSubmit() {
-    if (!ctx || !ready) return;
+    if (!ctx) return;
+    if (!ready) {
+      setError(messageCode ? h.messageCode : h.fiveWords);
+      return;
+    }
     setBusy(true);
     setError(null);
     setPct(0);
@@ -98,13 +111,13 @@ export function HeirCodeEntry({
           placeholder={h.placeholder}
         />
       </Field>
-      {error && (
+      {(error || messageCode) && (
         <div className="mt-3">
-          <InlineAlert tone="alarm">{error}</InlineAlert>
+          <InlineAlert tone="alarm">{messageCode ? h.messageCode : error}</InlineAlert>
         </div>
       )}
       <div className="mt-3">
-        <Button type="submit" disabled={!ready || busy}>
+        <Button type="submit" disabled={!code.trim() || busy}>
           {busy ? h.checking(pct) : (submitLabel ?? h.unlock)}
         </Button>
       </div>
