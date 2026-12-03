@@ -290,11 +290,11 @@ Similar story:
 
 ### Verified web release artifacts
 
-The `web` GitHub Actions workflow packages the exact `dist/` output as a
-deterministic tarball and uploads it with a CycloneDX SBOM and `SHA256SUMS`.
-On `main`, a separate least-privilege job adds GitHub build-provenance
-attestations. Download the `ghostkey-web-<commit>` artifact from the successful
-workflow run, then verify it before promotion:
+The `web` GitHub Actions workflow tests the app, then builds the release with
+`VITE_API_BASE=https://ghostkey.fly.dev` and packages that `dist/` as a
+deterministic tarball, with a CycloneDX SBOM and `SHA256SUMS`. On `main`, a
+separate least-privilege job adds GitHub build-provenance attestations. To
+check an artifact yourself, download `ghostkey-web-<commit>` from the run:
 
 ```sh
 cd release
@@ -302,9 +302,32 @@ sha256sum -c SHA256SUMS
 gh attestation verify "ghostkey-web-<commit>.tar.gz" --repo Jolah1/ghostKey
 ```
 
-Deploy that verified archive directly where the host supports prebuilt static
-uploads. A Vercel/Pages Git integration that rebuilds from source is a separate
-artifact and is not proven identical by this attestation.
+Anyone can rebuild the same bytes from the commit:
+
+```sh
+cd ghostkey-web
+npm ci
+VITE_API_BASE=https://ghostkey.fly.dev npm run build
+```
+
+#### How ghostkeyapp.com is deployed
+
+The `deploy` job in `web.yml` ships that attested archive to Vercel, byte for
+byte. It checks `SHA256SUMS` and the attestation, unpacks the archive, runs
+`vercel build` with no-op build and install commands (only to turn
+`vercel.json` rewrites and headers into Vercel's format), checks the output is
+identical to the archive, deploys with `vercel deploy --prebuilt --prod`, and
+then checks the live `index.html` and main script match it.
+
+Vercel does not build `main` from source any more (`git.deploymentEnabled` in
+`vercel.json`). Pull request previews still build from source; they are for
+looking at, not for users.
+
+It needs three repository secrets: `VERCEL_TOKEN` (a Vercel access token),
+`VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` (both in the Vercel project's
+settings). If they are missing the deploy job fails and the site stays on the
+last deploy. If `VITE_API_BASE` ever changes in Vercel, change
+`RELEASE_API_BASE` in `web.yml` instead: the Vercel value is no longer used.
 
 In repository settings, protect `main`, require the web check and approving
 reviews (including CODEOWNERS), disallow force-pushes, and configure a

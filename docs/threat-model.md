@@ -632,9 +632,13 @@ or poisoned build dependency can exfiltrate them at that moment.
   manifest and GitHub build-provenance attestations for `main`.
 - Mitigation: the single-file independence kit can be saved and used
   offline, outside the hosted application's availability boundary.
-- Operational requirement: protect `main`, require reviewed production
-  deployments, and promote the attested CI artifact instead of asking
-  the hosting provider to rebuild mutable source independently.
+- Mitigation (2026-12): production serves the attested CI artifact.
+  The `deploy` job verifies the checksums and provenance, uploads the
+  archive to Vercel with `--prebuilt`, and checks the live site serves
+  the same bytes. Vercel no longer rebuilds `main` from source.
+- Operational requirement: protect `main` and require the web check.
+  A compromised Vercel account can still replace the deployment; the
+  deploy job's live check only catches that at deploy time.
 - Accepted residual risk: users of the hosted password flow still trust
   the exact JavaScript their browser receives. CSP cannot remove this
   trust. A signed native/offline owner application or hardware-wallet-
