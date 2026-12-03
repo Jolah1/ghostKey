@@ -1,7 +1,7 @@
 /**
  * Face ID / fingerprint (a passkey) on a device the owner already uses:
- * offered after a password sign-in, then it unlocks and signs a send on
- * its own. Real Chrome with a virtual platform authenticator (user
+ * offered after a password sign-in, then it starts by itself to sign in
+ * and to sign a send, with no password offered unless Face ID can't work. Real Chrome with a virtual platform authenticator (user
  * verification on, PRF on), real encryption and the real signer.
  * Serves the built dist/ and intercepts /api/*. Prereq: `npm run build`.
  *
@@ -74,7 +74,7 @@ const REGTEST = { ...TEST_NETWORK, bech32: "bcrt" };
 async function addFaceId(page: Page, opts: { prf?: boolean } = {}) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: {
       protocol: "ctap2",
       transport: "internal",
@@ -85,6 +85,7 @@ async function addFaceId(page: Page, opts: { prf?: boolean } = {}) {
       hasPrf: opts.prf ?? true,
     },
   });
+  return authenticatorId;
 }
 
 /** A signed-in-before device, now locked: only the password-locked
@@ -197,22 +198,25 @@ async function turnOn(page: Page): Promise<"one tap" | "two taps"> {
   return "one tap";
 }
 
-/** Opening the app again later: the tab's session is gone, the device's data stays. */
+/** Opening the app again later: the tab's session is gone, the device's
+ *  data stays. With Face ID on, it may already be signed in again. */
 async function reopen(page: Page) {
   await page.evaluate(() => sessionStorage.clear());
   await page.goto(`${base}/`);
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Welcome back|Session timed out/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: /Welcome back|Session timed out/ }).or(page.getByTestId("savings-hero")),
+  ).toBeVisible();
 }
 
-test("Face ID: offered after the password, then it unlocks and sends on its own", async ({ page }) => {
+test("Face ID: offered after the password, then it signs in and sends by itself", async ({ page }) => {
   test.setTimeout(150_000);
   await addFaceId(page);
   const seen = await lockedDevice(page);
 
   // 1. Password sign-in, then the offer.
   await reopen(page);
-  await expect(page.getByRole("button", { name: "Unlock with Face ID or fingerprint" })).toHaveCount(0);
+  await expect(page.locator("#main").getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
   await page.locator('input[type="password"]').first().fill(PASSWORD);
   await page.getByRole("button", { name: "Unlock vault" }).click();
   await expect(page.getByRole("heading", { name: "Use Face ID next time?" })).toBeVisible({ timeout: 60_000 });
@@ -221,11 +225,9 @@ test("Face ID: offered after the password, then it unlocks and sends on its own"
   expect(stored).toContain("credentialId");
   expect(stored).not.toContain(PASSWORD);
 
-  // 2. Later: Face ID is the way in. No password typed.
-  await reopen(page);
-  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+  // 2. Later: Face ID starts by itself. No tap, no password.
   const checkinsBefore = seen.checkins;
-  await page.getByRole("button", { name: "Unlock with Face ID or fingerprint" }).click();
+  await reopen(page);
   await expect(page.getByTestId("savings-hero")).toBeVisible({ timeout: 60_000 });
   // Signing in with Face ID is a check-in, like the password.
   await expect.poll(() => seen.checkins).toBeGreaterThan(checkinsBefore);
@@ -235,8 +237,7 @@ test("Face ID: offered after the password, then it unlocks and sends on its own"
   await page.getByRole("button", { name: "Send all" }).click();
   await page.getByLabel("Bitcoin address").fill(fixture.recipient);
   await page.getByRole("button", { name: "Next" }).click();
-  await expect(page.getByRole("heading", { name: "Confirm it's you" })).toBeVisible();
-  await page.getByRole("button", { name: "Use Face ID or fingerprint" }).click();
+  // Face ID starts by itself on "Confirm it's you"; no password offered.
   await expect(page.getByRole("heading", { name: "Check it" })).toBeVisible({ timeout: 90_000 });
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText(/Sent ✓/)).toBeVisible({ timeout: 90_000 });
@@ -250,15 +251,9 @@ test("Face ID: offered after the password, then it unlocks and sends on its own"
     expect(b).not.toContain(PASSWORD);
     expect(b).not.toContain("credentialId");
   }
-
-  // 4. Turned off on this device: back to the password.
-  await reopen(page);
-  await page.getByRole("button", { name: "Turn off Face ID on this device" }).click();
-  await expect(page.locator('input[type="password"]').first()).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("gk:passkeyUnlock"))).toBeNull();
 });
 
-test("Face ID: the password is always one tap away, and 'Not now' is respected", async ({ page }) => {
+test("Face ID: 'Not now' is respected", async ({ page }) => {
   test.setTimeout(120_000);
   await addFaceId(page);
   await lockedDevice(page);
@@ -307,6 +302,66 @@ test("Face ID on a phone that needs a second tap to finish (like Safari)", async
   expect(await turnOn(page)).toBe("two taps");
 
   await reopen(page);
-  await page.getByRole("button", { name: "Unlock with Face ID or fingerprint" }).click();
   await expect(page.getByTestId("savings-hero")).toBeVisible({ timeout: 60_000 });
+});
+
+/** Password sign-in, then Face ID turned on. */
+async function faceIdOn(page: Page) {
+  await reopen(page);
+  await page.locator('input[type="password"]').first().fill(PASSWORD);
+  await page.getByRole("button", { name: "Unlock vault" }).click();
+  await expect(page.getByRole("heading", { name: "Use Face ID next time?" })).toBeVisible({ timeout: 60_000 });
+  await turnOn(page);
+}
+
+test("Face ID: a cancel shows Sign in to try again, not the password", async ({ page }) => {
+  test.setTimeout(120_000);
+  await addFaceId(page);
+  // The person cancels the first Face ID prompt after the app reopens.
+  await page.addInitScript(() => {
+    if (localStorage.getItem("e2e:cancelNextFaceId") !== "1") return;
+    localStorage.removeItem("e2e:cancelNextFaceId");
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    let cancelled = false;
+    navigator.credentials.get = async (o?: CredentialRequestOptions) => {
+      if (!cancelled) {
+        cancelled = true;
+        throw new DOMException("cancelled", "NotAllowedError");
+      }
+      return get(o);
+    };
+  });
+  await lockedDevice(page);
+  await faceIdOn(page);
+
+  // Reopen in one load, so the cancel lands on the sign-in page.
+  await page.evaluate(() => {
+    sessionStorage.clear();
+    localStorage.setItem("e2e:cancelNextFaceId", "1");
+  });
+  await page.reload();
+  await expect(page.getByText("Face ID didn't go through. Try again.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+  await expect(page.getByText("Use password instead")).toHaveCount(0);
+
+  await page.locator("#main").getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByTestId("savings-hero")).toBeVisible({ timeout: 60_000 });
+});
+
+test("Face ID: when it can't open this vault, the password shows", async ({ page }) => {
+  test.setTimeout(120_000);
+  await addFaceId(page);
+  await lockedDevice(page);
+  await faceIdOn(page);
+
+  // This phone's Face ID copy no longer has the key this vault needs
+  // (as after a password change elsewhere).
+  await page.evaluate(() => {
+    const all = JSON.parse(localStorage.getItem("gk:vaults")!);
+    all["v-face"].ownerTokenLock.iters = 2;
+    localStorage.setItem("gk:vaults", JSON.stringify(all));
+  });
+  await reopen(page);
+  await expect(page.getByText("Face ID can't open this. Use your password.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('input[type="password"]').first()).toBeVisible();
 });

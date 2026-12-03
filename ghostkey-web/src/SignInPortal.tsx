@@ -73,7 +73,6 @@ import {
 } from "./vaultStore";
 import type { Route } from "./App";
 import {
-  disablePasskey,
   enablePasskey,
   hidePasskeyOffer,
   kekCacheKey,
@@ -82,7 +81,7 @@ import {
   PasskeyMissingKey,
   shouldOfferPasskey,
 } from "./crypto/passkey";
-import { passkeyErrorMessage } from "./unlockErrors";
+import { passkeyErrorMessage, passkeyNeedsPassword } from "./unlockErrors";
 
 const PLACEHOLDER_OWNER_TOKEN = "ghostkey-placeholder-owner-token-v1";
 
@@ -169,9 +168,8 @@ export function SignInPortal({
   // Face ID is on for this owner on this device: it's the way in, with
   // the password one tap away.
   const [usePasswordHere, setUsePasswordHere] = useState(false);
-  const [passkeyOff, setPasskeyOff] = useState(false);
   const faceIdUnlock =
-    trustedUnlock && !usePasswordHere && !passkeyOff && Boolean(passkeyFor(storedEmailHash));
+    trustedUnlock && !usePasswordHere && Boolean(passkeyFor(storedEmailHash));
   // The password keys from a password sign-in, held only while the
   // "Use Face ID next time?" offer is on screen. Wiped either way.
   const offerKeks = useRef<Map<string, Uint8Array> | null>(null);
@@ -211,7 +209,7 @@ export function SignInPortal({
       });
       finishTrustedUnlock();
     } catch (e) {
-      setError(passkeyErrorMessage(e) ?? "Face ID couldn't be turned on. You can keep using your password.");
+      setError(passkeyErrorMessage(e) ?? "Face ID couldn't be turned on. Try again, or tap Not now.");
       setPhase({ kind: "offer-passkey", enabling: false });
     }
   }
@@ -452,6 +450,8 @@ export function SignInPortal({
       offerKeks.current = null;
       const passkeyMessage = passkeyErrorMessage(e);
       if (passkeyMessage) {
+        // Face ID can't work here at all: the password is the way in.
+        if (passkeyNeedsPassword(e)) setUsePasswordHere(true);
         setError(passkeyMessage);
         setPhase({ kind: "idle" });
         return;
@@ -473,6 +473,23 @@ export function SignInPortal({
       for (const k of passkeyKeks?.values() ?? []) k.fill(0);
     }
   }
+
+  // Face ID starts by itself when the page opens (Safari allows it
+  // without a tap since iOS 17.4). Once: after a cancel, "Sign in" tries
+  // again. A page opened in the background waits until it's on screen.
+  const autoFaceId = useRef(false);
+  useEffect(() => {
+    if (!faceIdUnlock || autoFaceId.current) return;
+    const go = () => {
+      if (autoFaceId.current || document.visibilityState !== "visible") return;
+      autoFaceId.current = true;
+      void unlockTrustedDevice("passkey");
+    };
+    go();
+    document.addEventListener("visibilitychange", go);
+    return () => document.removeEventListener("visibilitychange", go);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [faceIdUnlock]);
 
   async function openVault(v: FoundVault, blobs: SealedBlobsView) {
     setPhase({ kind: "unsealing", vaultId: v.id, progress: 0 });
@@ -704,9 +721,7 @@ export function SignInPortal({
               {phase.confirm ? "One more time" : "Use Face ID next time?"}
             </h1>
             <p className="m-0 mt-2.5 text-[17px] leading-normal text-muted">
-              {phase.confirm
-                ? "Confirm with Face ID or your fingerprint to finish."
-                : "Open GhostKey and send with Face ID or your fingerprint. Your password still works."}
+              {phase.confirm ? "Tap Confirm to finish." : "Sign in and send with Face ID."}
             </p>
           </header>
           <div className="mt-10">
@@ -892,20 +907,8 @@ export function SignInPortal({
                 loading={phase.kind === "unsealing" || phase.kind === "done"}
                 onClick={() => void unlockTrustedDevice("passkey")}
               >
-                Unlock with Face ID or fingerprint
+                Sign in
               </Button>
-              {phase.kind === "idle" ? (
-                <button
-                  type="button"
-                  className="mt-5 block w-full text-center text-sm font-medium text-accent underline-offset-2 hover:underline"
-                  onClick={() => {
-                    setUsePasswordHere(true);
-                    setError(null);
-                  }}
-                >
-                  Use password instead
-                </button>
-              ) : null}
             </div>
           ) : (
             <div className="mt-6">
@@ -933,35 +936,8 @@ export function SignInPortal({
               </Button>
             </div>
           )}
-          {trustedUnlock && usePasswordHere && !passkeyOff && passkeyFor(storedEmailHash) && phase.kind === "idle" ? (
-            <button
-              type="button"
-              className="mt-5 block w-full text-center text-sm font-medium text-accent underline-offset-2 hover:underline"
-              onClick={() => {
-                setUsePasswordHere(false);
-                setError(null);
-              }}
-            >
-              Use Face ID or fingerprint instead
-            </button>
-          ) : null}
         </form>
 
-        {faceIdUnlock && phase.kind === "idle" ? (
-          <div className="mt-10 text-center text-xs text-muted">
-            <button
-              type="button"
-              className="underline hover:text-[var(--text)]"
-              onClick={() => {
-                disablePasskey();
-                setPasskeyOff(true);
-                setError(null);
-              }}
-            >
-              Turn off Face ID on this device
-            </button>
-          </div>
-        ) : null}
 
         {trustedUnlock ? (
           <div className="mt-10 border-t border-app pt-6 text-center text-xs text-muted">

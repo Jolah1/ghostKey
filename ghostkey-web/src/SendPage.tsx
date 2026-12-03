@@ -23,7 +23,7 @@ import { PageShell } from "./PageShell";
 import { amountInLabel, amountToSats, isFiat, pricePerBtc, type AmountIn } from "./sendAmount";
 import { Button } from "./ui";
 import { fiatAmount, formatAmount, useFiat, useUnit } from "./units";
-import { unlockErrorMessage } from "./unlockErrors";
+import { passkeyNeedsPassword, unlockErrorMessage } from "./unlockErrors";
 import { retryIfBusy } from "./coinProtection";
 import { useActiveVault } from "./useActiveVault";
 import { Address, NETWORK, OutScript, TEST_NETWORK, Transaction } from "@scure/btc-signer";
@@ -97,6 +97,7 @@ export function SendPage({ onNavigate }: { onNavigate: (r: Route) => void }) {
   } | null>(null);
   const [unlockPct, setUnlockPct] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [needPassword, setNeedPassword] = useState(false);
   const [result, setResult] = useState<OwnerSendResponse | null>(null);
   const [coins, setCoins] = useState<Coins | null>(null);
   const [savings, setSavings] = useState<SavingsView | null>(null);
@@ -192,6 +193,7 @@ export function SendPage({ onNavigate }: { onNavigate: (r: Route) => void }) {
       ownerXprv = unsealed.ownerXprv;
     } catch (e) {
       setPhase("idle");
+      if (passkeyNeedsPassword(e)) setNeedPassword(true);
       setError(unlockErrorMessage(e));
       return;
     }
@@ -459,6 +461,7 @@ export function SendPage({ onNavigate }: { onNavigate: (r: Route) => void }) {
 
       {step === "password" ? (
         <FaceIdChoice
+          needPassword={needPassword}
           vaultId={activeId}
           busy={busy}
           busyLabel={phase === "signing" ? "Getting it ready…" : undefined}

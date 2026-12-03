@@ -21,7 +21,7 @@ import { FaceIdChoice } from "./FaceIdChoice";
 import { PageShell } from "./PageShell";
 import { Button } from "./ui";
 import { formatAmount, useUnit } from "./units";
-import { unlockErrorMessage } from "./unlockErrors";
+import { passkeyNeedsPassword, unlockErrorMessage } from "./unlockErrors";
 import { useActiveVault } from "./useActiveVault";
 import { deriveVaultAddress } from "./vaultAddress";
 import { repinVaultDescriptors } from "./vaultStore";
@@ -47,6 +47,7 @@ export function UpgradePage({ onNavigate }: { onNavigate: (r: Route) => void }) 
   const [busy, setBusy] = useState<"unlocking" | "signing" | "sending" | null>(null);
   const [pct, setPct] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [needPassword, setNeedPassword] = useState(false);
   const [signed, setSigned] = useState<{ txs: string[]; feeSat: number; totalSat: number; next: DescriptorPair } | null>(
     null,
   );
@@ -108,6 +109,7 @@ export function UpgradePage({ onNavigate }: { onNavigate: (r: Route) => void }) 
       ownerXprv = unsealed.ownerXprv;
     } catch (e) {
       setBusy(null);
+      if (passkeyNeedsPassword(e)) setNeedPassword(true);
       setError(unlockErrorMessage(e));
       return;
     }
@@ -210,6 +212,7 @@ export function UpgradePage({ onNavigate }: { onNavigate: (r: Route) => void }) 
 
       {step === "password" ? (
         <FaceIdChoice
+          needPassword={needPassword}
           vaultId={activeId}
           busy={busy != null}
           busyLabel={busy === "signing" ? "Preparing…" : undefined}
