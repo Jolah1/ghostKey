@@ -16,7 +16,8 @@ import type { Route } from "./App";
 import { ApiError, api } from "./api";
 import { groupCoins, retryIfBusy, waitWords } from "./coinProtection";
 import type { Network } from "./crypto/keygen";
-import { unsealOwner } from "./crypto/sealing";
+import { openOwner, type OwnerSecret } from "./ownerUnlock";
+import { FaceIdChoice } from "./FaceIdChoice";
 import { PageShell } from "./PageShell";
 import { Button } from "./ui";
 import { formatAmount, useUnit } from "./units";
@@ -29,7 +30,7 @@ import { sameVault, trustedDescriptors, upgradedPair, type DescriptorPair } from
 type Step = "intro" | "password" | "review" | "done";
 const TITLES: Record<Step, string> = {
   intro: "Move to the new format",
-  password: "Your password",
+  password: "Confirm it's you",
   review: "Check and move",
   done: "Moved",
 };
@@ -95,7 +96,7 @@ export function UpgradePage({ onNavigate }: { onNavigate: (r: Route) => void }) 
   const wait = waitWords(v.timelock_blocks);
   const back = () => (step === "intro" || step === "done" ? onNavigate("dashboard") : window.history.back());
 
-  async function sign() {
+  async function sign(secret: OwnerSecret = { kind: "password", password }) {
     if (!activeId || !ownerToken) return;
     setError(null);
     setBusy("unlocking");
@@ -103,15 +104,7 @@ export function UpgradePage({ onNavigate }: { onNavigate: (r: Route) => void }) 
     let ownerXprv: string;
     try {
       const blobs = await api.getSealedBlobs(activeId, ownerToken);
-      const unsealed = await unsealOwner({
-        password,
-        passwordSalt: blobs.password_salt_b64,
-        memKiB: blobs.password_kdf_mem_kib,
-        iters: blobs.password_kdf_iters,
-        ownerXprvBlob: { v: 1, ct: blobs.owner_xprv_ct_b64, nonce: blobs.owner_xprv_nonce_b64 },
-        ownerTokenBlob: { v: 1, ct: blobs.owner_token_ct_b64, nonce: blobs.owner_token_nonce_b64 },
-        onProgress: (p) => setPct(Math.round(p * 100)),
-      });
+      const unsealed = await openOwner(secret, blobs, (p) => setPct(Math.round(p * 100)));
       ownerXprv = unsealed.ownerXprv;
     } catch (e) {
       setBusy(null);
@@ -216,6 +209,15 @@ export function UpgradePage({ onNavigate }: { onNavigate: (r: Route) => void }) 
       ) : null}
 
       {step === "password" ? (
+        <FaceIdChoice
+          vaultId={activeId}
+          busy={busy != null}
+          busyLabel={busy === "signing" ? "Preparing…" : undefined}
+          error={error}
+          onFaceId={(keks) => {
+            if (!busy) void sign({ kind: "passkey", keks });
+          }}
+        >
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -243,6 +245,7 @@ export function UpgradePage({ onNavigate }: { onNavigate: (r: Route) => void }) 
             {busy === "unlocking" ? `Unlocking… ${pct}%` : busy === "signing" ? "Preparing…" : "Continue"}
           </Button>
         </form>
+        </FaceIdChoice>
       ) : null}
 
       {step === "review" && signed ? (

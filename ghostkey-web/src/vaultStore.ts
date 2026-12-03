@@ -361,6 +361,16 @@ export function removeVaultMeta(id: string): boolean {
   delete map[id];
   deleteLiveToken(id);
   writeAll(map);
+  if (Object.keys(map).length === 0) {
+    // Nothing of this owner's is left on the device, so neither is the
+    // Face ID copy (crypto/passkey.ts's STORE_KEY; not imported here to
+    // keep the key code out of Home's bundle).
+    try {
+      localStorage.removeItem("gk:passkeyUnlock");
+    } catch {
+      /* ignore */
+    }
+  }
   if (getActiveVaultId() === id) {
     // Hand the pointer to whatever is left rather than nulling it. A null
     // here read as "this device knows nobody", so removing one heir made

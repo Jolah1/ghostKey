@@ -14,7 +14,8 @@ import type { Route } from "./App";
 import { ApiError, api, type OwnerSendResponse, type SavingsView } from "./api";
 import { addressMatchesNetwork, bech32PrefixFor, looksLikeBitcoinAddress } from "./address";
 import { ConfirmSend } from "./ConfirmSend";
-import { unsealOwner } from "./crypto/sealing";
+import { openOwner, type OwnerSecret } from "./ownerUnlock";
+import { FaceIdChoice } from "./FaceIdChoice";
 import type { Network } from "./crypto/keygen";
 import { usePrices } from "./fiat";
 import { SpendFromGoal } from "./Goals";
@@ -34,7 +35,7 @@ const TITLES: Record<Step, string> = {
   amount: "How much?",
   address: "Send to",
   review: "Check it",
-  password: "Your password",
+  password: "Confirm it's you",
   done: "Sent ✓",
 };
 
@@ -179,7 +180,7 @@ export function SendPage({ onNavigate }: { onNavigate: (r: Route) => void }) {
   // Step 1 of the send, at the password: unlock, sign, and work out the
   // exact amounts. Nothing is broadcast yet, so the check screen can show
   // the real fee and what stays saved before anything moves.
-  async function onSign() {
+  async function onSign(secret: OwnerSecret = { kind: "password", password }) {
     if (!activeId || !ownerToken || !vault) return;
     setError(null);
     setPhase("unlocking");
@@ -187,15 +188,7 @@ export function SendPage({ onNavigate }: { onNavigate: (r: Route) => void }) {
     let ownerXprv: string;
     try {
       const blobs = await api.getSealedBlobs(activeId, ownerToken);
-      const unsealed = await unsealOwner({
-        password,
-        passwordSalt: blobs.password_salt_b64,
-        memKiB: blobs.password_kdf_mem_kib,
-        iters: blobs.password_kdf_iters,
-        ownerXprvBlob: { v: 1, ct: blobs.owner_xprv_ct_b64, nonce: blobs.owner_xprv_nonce_b64 },
-        ownerTokenBlob: { v: 1, ct: blobs.owner_token_ct_b64, nonce: blobs.owner_token_nonce_b64 },
-        onProgress: (pct) => setUnlockPct(Math.round(pct * 100)),
-      });
+      const unsealed = await openOwner(secret, blobs, (pct) => setUnlockPct(Math.round(pct * 100)));
       ownerXprv = unsealed.ownerXprv;
     } catch (e) {
       setPhase("idle");
@@ -465,6 +458,15 @@ export function SendPage({ onNavigate }: { onNavigate: (r: Route) => void }) {
       ) : null}
 
       {step === "password" ? (
+        <FaceIdChoice
+          vaultId={activeId}
+          busy={busy}
+          busyLabel={phase === "signing" ? "Getting it ready…" : undefined}
+          error={error}
+          onFaceId={(keks) => {
+            if (!busy) void onSign({ kind: "passkey", keks });
+          }}
+        >
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -497,6 +499,7 @@ export function SendPage({ onNavigate }: { onNavigate: (r: Route) => void }) {
             </Button>
           </div>
         </form>
+        </FaceIdChoice>
       ) : null}
 
       {step === "review" ? (
