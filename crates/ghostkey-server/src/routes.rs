@@ -2228,8 +2228,17 @@ async fn notify_claim_opened(
                 Some(token) => format!("{base}/#/checkin-link/{vault_id}/{token}"),
                 None => format!("{base}/#/checkin"),
             };
+        // The owner's copy greets them by name; the trusted contact's
+        // copy below never does.
+        let greeting = crate::notifier::greet_by_name(
+            "Hi,",
+            crate::notifier::owner_name(&state.db, vault_id)
+                .await
+                .as_deref(),
+        );
         let body = format!(
-            "Someone just opened the claim link for your vault.\n\n\
+            "{greeting}\n\n\
+             The claim link for your vault was just opened.\n\n\
              If you stopped checking in on purpose, you don't need to do \
              anything. The person you chose is collecting what you left \
              them.\n\n\
@@ -4161,10 +4170,11 @@ async fn request_owner_recovery(
                 let base = crate::scheduler::public_base_url();
                 let link = format!("{base}/#/recover/{}", issued.token);
                 let body = format!(
-                    "Someone requested access to your GhostKey vault on a new device.\n\n\
-                     Continue within {OWNER_RECOVERY_TTL_MINUTES} minutes:\n{link}\n\n\
-                     If this wasn't you, ignore this email. No vault information \
-                     was disclosed.\n\nFrom GhostKey"
+                    "Hi,\n\n\
+                     Here's your link to sign in to GhostKey on a new device. It \
+                     works for {OWNER_RECOVERY_TTL_MINUTES} minutes:\n{link}\n\n\
+                     Didn't ask for it? Ignore this email. Nobody can open your \
+                     vault without your password.\n\nFrom GhostKey"
                 );
                 if let Err(error) = crate::notifier::enqueue(
                     &state.db,

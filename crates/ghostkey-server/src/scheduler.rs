@@ -2779,10 +2779,15 @@ pub(crate) struct HeirIntro {
 }
 
 pub(crate) async fn load_heir_intro(state: &AppState, vault_id: &str) -> Option<HeirIntro> {
+    load_heir_intro_db(&state.db, vault_id).await
+}
+
+/// [`load_heir_intro`] with just the database.
+pub(crate) async fn load_heir_intro_db(db: &sqlx::SqlitePool, vault_id: &str) -> Option<HeirIntro> {
     let row: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("SELECT heir_intro_ciphertext, heir_intro_nonce FROM vaults WHERE id = ?")
             .bind(vault_id)
-            .fetch_optional(&state.db)
+            .fetch_optional(db)
             .await
             .ok()
             .flatten();

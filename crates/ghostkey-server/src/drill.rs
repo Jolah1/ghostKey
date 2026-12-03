@@ -495,7 +495,8 @@ async fn notify_owner_drill_completed(
         None => String::new(),
     };
     let body = format!(
-        "Good news. {heir_name} just finished the practice claim you \
+        "Hi,\n\n\
+         Good news. {heir_name} just finished the practice claim you \
          sent.\n\n\
          {code_line}\
          Nothing moved and your vault is unchanged. The real claim will \
