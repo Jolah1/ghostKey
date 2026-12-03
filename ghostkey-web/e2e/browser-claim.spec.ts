@@ -250,7 +250,10 @@ test("the practice run tests the heir code without unlocking anything", async ({
 
   // A way out: the done screen and the logo both go to the front page.
   await page.getByTestId("drill-home").click();
-  await expect(page).toHaveURL(/\/(#\/landing)?$/);
+  // Wait until the app has loaded and settled on the front page: it
+  // rewrites "/" to "#/landing" as it starts, which would overwrite a
+  // claim link set before then.
+  await expect(page).toHaveURL(/#\/landing$/);
   await page.goto(`${base}/#/claim/${token}`);
   await page.locator("header a[href='/']").click();
   await expect(page).toHaveURL(/\/(#\/landing)?$/);
