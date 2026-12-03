@@ -1,11 +1,17 @@
 # Continuous integration for the web dashboard.
 #
-# Runs only when ghostkey-web/ is touched (so server-only PRs don't
-# pay the npm install cost). Catches:
+# On pull requests it runs every time, so "typecheck + build" can be a
+# required check: the `changes` job skips the work (a skipped required
+# check counts as passed) when the PR doesn't touch the web app. Pushes
+# to main still use a path filter. Catches:
 #   - TypeScript type errors,
 #   - production build failures (Tailwind purge, Vite resolution, etc.),
 #   - accessibility regressions (axe over the four core pages, #225),
 #   - performance/a11y budget regressions (Lighthouse, #225).
+#
+# On main it also deploys: the exact archive CI built and attested is
+# what goes to Vercel (`deploy` job). Vercel no longer builds main from
+# source itself (vercel.json `git.deploymentEnabled`).
 
 name: web
 
@@ -15,11 +21,9 @@ on:
     paths:
       - "ghostkey-web/**"
       - ".github/workflows/web.yml"
+      - "vercel.json"
   pull_request:
     branches: [main]
-    paths:
-      - "ghostkey-web/**"
-      - ".github/workflows/web.yml"
 
 permissions:
   contents: read
@@ -32,9 +36,46 @@ defaults:
   run:
     working-directory: ghostkey-web
 
+# The API base baked into the release build. It must match the
+# VITE_API_BASE Vercel used when it built main itself, or the deployed
+# app would start sending requests through the /api proxy instead.
+env:
+  RELEASE_API_BASE: https://ghostkey.fly.dev
+
 jobs:
+  changes:
+    name: web changed?
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      web: ${{ steps.diff.outputs.web }}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api --paginate "repos/${{ github.repository }}/pulls/${PR}/files" --jq '.[].filename')
+          if printf '%s\n' "$files" | grep -qE '^(ghostkey-web/|\.github/workflows/web\.yml$|vercel\.json$)'; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: typecheck + build
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,6 +112,19 @@ jobs:
       # 0.95). LHCI's console summary groups the two hash-routed URLs
       # under one path; every run is still collected and asserted.
       - run: npm run lhci
+      # The tests above stub out `/api/**`, so they run on a build that
+      # talks to /api. Users get the same code with the API base set to
+      # the server, so build that once more and release it. Anyone can
+      # reproduce these bytes with:
+      #   VITE_API_BASE=https://ghostkey.fly.dev npm ci && npm run build
+      - name: Build the release
+        env:
+          VITE_API_BASE: ${{ env.RELEASE_API_BASE }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          npm run build
+          grep -q "$VITE_API_BASE" dist/assets/index-*.js
       - name: Package reproducible web release
         run: |
           set -euo pipefail
@@ -110,3 +164,91 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/*
+
+  # Ship the attested archive to Vercel, byte for byte. Vercel used to
+  # rebuild main from source with its own `npm install`, so what users
+  # got was never the thing CI tested and attested (threat model R13).
+  deploy:
+    name: deploy attested web to Vercel
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, attest]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: web-deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Check the Vercel secrets are set
+        run: |
+          for v in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [ -z "${!v}" ]; then echo "::error::$v secret is missing"; exit 1; fi
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: vercel.json
+          sparse-checkout-cone-mode: false
+      - name: Download exact artifact built by CI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ghostkey-web-${{ github.sha }}
+          path: release
+      - name: Verify checksums and provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS)
+          gh attestation verify "release/ghostkey-web-${GITHUB_SHA}.tar.gz" \
+            --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/web.yml"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+      - name: Install the Vercel CLI
+        run: npm install --no-save --prefix "$RUNNER_TEMP/vercel" vercel@68.4.0
+      - name: Unpack the attested archive
+        run: |
+          set -euo pipefail
+          mkdir -p ghostkey-web/dist
+          tar -xzf "release/ghostkey-web-${GITHUB_SHA}.tar.gz" -C ghostkey-web/dist
+      # `vercel build` turns vercel.json (rewrites, headers) into Vercel's
+      # output format. Its build and install commands are replaced with
+      # no-ops so it only copies the archive, then we check it did.
+      - name: Package for Vercel without rebuilding
+        run: |
+          set -euo pipefail
+          V="$RUNNER_TEMP/vercel/node_modules/.bin/vercel"
+          "$V" pull --yes --environment=production --token="$VERCEL_TOKEN"
+          jq '.buildCommand = "true" | .installCommand = "true"' vercel.json > vercel.tmp.json
+          mv vercel.tmp.json vercel.json
+          "$V" build --prod --token="$VERCEL_TOKEN"
+          diff -r ghostkey-web/dist .vercel/output/static
+      - name: Deploy to production
+        run: |
+          set -euo pipefail
+          V="$RUNNER_TEMP/vercel/node_modules/.bin/vercel"
+          url=$("$V" deploy --prebuilt --prod --token="$VERCEL_TOKEN")
+          echo "Deployed $url"
+      - name: Check the live site serves the attested files
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 10); do
+            if curl -fsS https://www.ghostkeyapp.com/ | cmp -s - ghostkey-web/dist/index.html; then
+              entry=$(grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' ghostkey-web/dist/index.html)
+              curl -fsS "https://www.ghostkeyapp.com${entry}" | cmp - "ghostkey-web/dist${entry}"
+              echo "Live site matches the attested build."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::www.ghostkeyapp.com is not serving the attested index.html"
+          exit 1
