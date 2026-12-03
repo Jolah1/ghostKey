@@ -2133,6 +2133,71 @@ pub async fn get_vault_balance(
 /// the explorer again.
 const BALANCE_REUSE_SECS: i64 = 60;
 
+/// Refuse to forget a vault that still holds money.
+///
+/// Deleting a vault row deletes the server's copy of the owner's locked
+/// key and the vault's details. With money still in it, only a recovery
+/// kit could reach that money. So closing a vault, or removing an heir's
+/// share, needs the vault empty, read from the chain now: a cached
+/// balance could be an hour old. A scan that fails refuses too, and so
+/// does a move to the new format that hasn't gone out yet (its coins
+/// still sit at the old addresses, which a scan of the new ones misses).
+pub(crate) async fn ensure_vault_empty(db: &sqlx::SqlitePool, id: &str) -> Result<(), ApiError> {
+    let unsent: Option<(String,)> = sqlx::query_as(
+        "SELECT txid FROM vault_upgrade_txs WHERE vault_id = ? AND broadcast_at IS NULL LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    if unsent.is_some() {
+        return Err(ApiError::Conflict(
+            "Your move to the new format is still being sent. Try again once it has gone through."
+                .into(),
+        ));
+    }
+
+    type Row = (String, String, String, i64);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT network, descriptor_external, descriptor_internal, timelock_blocks \
+           FROM vaults WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let (network, ext, int_, timelock) = row.ok_or(ApiError::NotFound)?;
+    let input = EstimateInput {
+        vault_id: id.to_string(),
+        descriptor_external: ext,
+        descriptor_internal: int_,
+        network,
+        timelock_blocks: timelock,
+        cached_unlock_height: None,
+        cached_tip_height: None,
+        cached_scanned_at: None,
+        cached_has_unspent: None,
+    };
+    let scanned = scan_and_cache(db, &input, Utc::now()).await;
+    refuse_if_funded(scanned.map(|out| out.balance))
+}
+
+/// The decision behind [`ensure_vault_empty`], apart from the chain call.
+pub(crate) fn refuse_if_funded(scanned: Result<ScanBalance, BlockingErr>) -> Result<(), ApiError> {
+    match scanned {
+        Err(e) => {
+            tracing::warn!(error = %e, "could not check a vault is empty before deleting it");
+            Err(ApiError::Conflict(
+                "We couldn't check that your vault is empty, so nothing was deleted. Try again in a minute."
+                    .into(),
+            ))
+        }
+        Ok(b) if b.confirmed_sat + b.unconfirmed_sat > 0 => Err(ApiError::Conflict(format!(
+            "This still holds {} sats. Send them to another wallet first.",
+            b.confirmed_sat + b.unconfirmed_sat
+        ))),
+        Ok(_) => Ok(()),
+    }
+}
+
 /// Response from `GET /vaults/:id/balance/last`.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct LastBalanceView {
@@ -5016,5 +5081,77 @@ mod tests {
         )
         .await;
         assert_eq!(received_email_count(&pool, "vault-quiet").await, 0);
+    }
+
+    // ---- Deleting a vault needs it empty -----------------------------
+
+    fn conflict_text(r: Result<(), ApiError>) -> String {
+        match r {
+            Err(ApiError::Conflict(m)) => m,
+            other => panic!("expected a conflict, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_empty_vault_may_be_deleted() {
+        let empty = ScanBalance {
+            confirmed_sat: 0,
+            unconfirmed_sat: 0,
+        };
+        assert!(refuse_if_funded(Ok(empty)).is_ok());
+    }
+
+    #[test]
+    fn money_in_the_vault_refuses_the_delete_even_unconfirmed() {
+        let confirmed = ScanBalance {
+            confirmed_sat: 2_629,
+            unconfirmed_sat: 0,
+        };
+        assert!(conflict_text(refuse_if_funded(Ok(confirmed))).contains("2629 sats"));
+        let on_the_way = ScanBalance {
+            confirmed_sat: 0,
+            unconfirmed_sat: 2_073,
+        };
+        assert!(conflict_text(refuse_if_funded(Ok(on_the_way))).contains("2073 sats"));
+    }
+
+    #[test]
+    fn a_failed_chain_check_refuses_the_delete() {
+        let msg = conflict_text(refuse_if_funded(Err(BlockingErr::Esplora("down".into()))));
+        assert!(msg.contains("couldn't check"));
+    }
+
+    #[tokio::test]
+    async fn a_move_still_being_sent_refuses_the_delete_before_any_scan() {
+        let pool = memory_db().await;
+        seed_vault(&pool, "vault-moving").await;
+        sqlx::query(
+            "INSERT INTO vault_upgrade_txs (vault_id, txid, tx_hex, created_at) \
+             VALUES ('vault-moving', 'aa', '00', '2026-12-03T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let msg = conflict_text(ensure_vault_empty(&pool, "vault-moving").await);
+        assert!(msg.contains("still being sent"));
+    }
+
+    #[tokio::test]
+    async fn a_vault_that_cannot_be_scanned_is_not_deleted() {
+        // The seeded descriptors aren't real, so the scan fails before
+        // reaching any explorer: the delete must be refused, not allowed.
+        let pool = memory_db().await;
+        seed_vault(&pool, "vault-unreadable").await;
+        let msg = conflict_text(ensure_vault_empty(&pool, "vault-unreadable").await);
+        assert!(msg.contains("couldn't check"));
+    }
+
+    #[tokio::test]
+    async fn a_missing_vault_is_not_found() {
+        let pool = memory_db().await;
+        assert!(matches!(
+            ensure_vault_empty(&pool, "nope").await,
+            Err(ApiError::NotFound)
+        ));
     }
 }

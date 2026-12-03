@@ -3031,6 +3031,9 @@ async fn delete_vault(
                 .into(),
         ));
     }
+    // Deleting the row forgets the locked owner key, so the vault must
+    // be empty first. Covers "Close this vault" and removing an heir.
+    crate::psbt_routes::ensure_vault_empty(&state.db, &id).await?;
 
     let res = sqlx::query("DELETE FROM vaults WHERE id = ?")
         .bind(&id)

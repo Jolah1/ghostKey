@@ -172,6 +172,9 @@ const LockedPlanPage = lazyRoute(() =>
 const ExportPage = lazyRoute(() =>
   import("./ExportPage").then((m) => ({ default: m.ExportPage })),
 );
+const SettingsPage = lazyRoute(() =>
+  import("./SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
 const UpgradePage = lazyRoute(() =>
   import("./UpgradePage").then((m) => ({ default: m.UpgradePage })),
 );
@@ -267,6 +270,7 @@ export type Route =
   | "reminders"
   | "tools"
   | "recovery"
+  | "settings"
   | "recovery-guide"
   | "checkin"
   | "checkin-legacy"
@@ -299,6 +303,7 @@ const VALID: Route[] = [
   "reminders",
   "tools",
   "recovery",
+  "settings",
   "recovery-guide",
   "checkin",
   "checkin-legacy",
@@ -334,6 +339,7 @@ const OWNER_ROUTES: Route[] = [
   "reminders",
   "tools",
   "recovery",
+  "settings",
 ];
 
 /**
@@ -728,6 +734,7 @@ export default function App() {
       {location.kind === "route" && location.route === "protect"   && <ProtectPage onNavigate={setRoute} />}
       {location.kind === "route" && location.route === "upgrade"   && <UpgradePage onNavigate={setRoute} />}
       {location.kind === "route" && location.route === "export"    && <ExportPage onNavigate={setRoute} />}
+      {location.kind === "route" && location.route === "settings"  && <SettingsPage onNavigate={setRoute} />}
       {location.kind === "route" && location.route === "lock"      && <LockGoalPage onNavigate={setRoute} />}
       {location.kind === "route" && location.route === "plan"      && <LockedPlanPage onNavigate={setRoute} />}
       {location.kind === "route" && location.route === "activity"  && <ActivityPage onNavigate={setRoute} />}
