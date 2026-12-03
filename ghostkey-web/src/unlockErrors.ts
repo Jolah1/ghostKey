@@ -3,10 +3,15 @@ import { PasskeyCancelled, PasskeyMissingKey, PasskeyUnavailable } from "./crypt
 
 /** Plain words for a Face ID / fingerprint failure, or null if it wasn't one. */
 export function passkeyErrorMessage(e: unknown): string | null {
-  if (e instanceof PasskeyCancelled) return "Face ID or fingerprint didn't go through. Try again, or use your password.";
-  if (e instanceof PasskeyMissingKey) return "Face ID can't open this yet. Use your password this time.";
+  if (e instanceof PasskeyCancelled) return "Face ID didn't go through. Try again.";
+  if (e instanceof PasskeyMissingKey) return "Face ID can't open this. Use your password.";
   if (e instanceof PasskeyUnavailable) return "Face ID isn't working here. Use your password.";
   return null;
+}
+
+/** Face ID can't work for this on this phone, so the password must show. */
+export function passkeyNeedsPassword(e: unknown): boolean {
+  return e instanceof PasskeyMissingKey || e instanceof PasskeyUnavailable;
 }
 
 /**

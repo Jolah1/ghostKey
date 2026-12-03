@@ -12,7 +12,7 @@ import { ReceiveCard } from "./ReceiveCard";
 import { GOAL_PRESETS } from "./savings";
 import { FaceIdChoice } from "./FaceIdChoice";
 import type { OwnerSecret } from "./ownerUnlock";
-import { passkeyErrorMessage } from "./unlockErrors";
+import { passkeyErrorMessage, passkeyNeedsPassword } from "./unlockErrors";
 import { Button } from "./ui";
 import {
   LOCK_MONTHS,
@@ -47,6 +47,7 @@ export function LockGoalPage({ onNavigate }: { onNavigate: (r: Route) => void })
   const [busy, setBusy] = useState(false);
   const [pct, setPct] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [needPassword, setNeedPassword] = useState(false);
   const [demo, setDemo] = useState(false);
   const [feeRate, setFeeRate] = useState<number | null>(null);
   const [made, setMade] = useState<{ id: string; until: number } | null>(null);
@@ -124,6 +125,7 @@ export function LockGoalPage({ onNavigate }: { onNavigate: (r: Route) => void })
       setStep("done");
       window.scrollTo(0, 0);
     } catch (e) {
+      if (passkeyNeedsPassword(e)) setNeedPassword(true);
       setError(
         passkeyErrorMessage(e) ??
           (e instanceof WrongPassword ? e.message : e instanceof Error ? e.message : String(e)),
@@ -239,6 +241,8 @@ export function LockGoalPage({ onNavigate }: { onNavigate: (r: Route) => void })
 
       {step === "password" ? (
         <FaceIdChoice
+          label="Lock it"
+          needPassword={needPassword}
           vaultId={activeId}
           busy={busy}
           busyLabel={`Locking… ${pct}%`}

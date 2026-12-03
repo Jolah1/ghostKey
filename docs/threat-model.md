@@ -729,16 +729,21 @@ Source: [`crypto/passkey.ts`](../ghostkey-web/src/crypto/passkey.ts),
 - Synced passkeys (iCloud Keychain, Google Password Manager) copy the
   passkey to the owner's other devices, but the sealed copy stays in one
   browser, so another device can't use Face ID until it is turned on there.
-- Turning it off on the sign-in screen, or removing the last vault from
-  the device, deletes the copy and asks the browser to forget the passkey
-  where it supports that.
+- Once on, Face ID starts by itself on the sign-in page and at "Confirm
+  it's you"; the password isn't offered there. It shows only when Face ID
+  can't open this vault on this phone (no PRF, or the key it holds is
+  stale), so nobody is locked out. Turning it off is in Settings.
+- Turning it off in Settings, or removing the last vault from the device,
+  deletes the copy and asks the browser to forget the passkey where it
+  supports that.
 - Verified: `src/crypto/passkey.test.ts` (round trip, wrong owner, wrong
   passkey, no PRF, cancelled) and `e2e/passkey.spec.ts` (real Chrome with
   a virtual authenticator: offer, unlock and a browser-signed send with no
   password typed, turn off, a device without PRF, and Safari's behaviour of
-  giving the secret only on a later prompt). Face ID is asked for at the
-  tap itself, before any network wait, because Safari refuses a prompt
-  that doesn't follow a tap.
+  giving the secret only on a later prompt), plus a cancel showing a retry
+  but no password, and a stale key showing the password. Face ID starts
+  when the step opens, which Safari allows without a tap since iOS 17.4
+  (Face ID here needs 18.4); a retry starts inside the tap.
 
 ---
 
