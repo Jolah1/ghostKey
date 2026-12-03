@@ -10,6 +10,9 @@ import { api } from "./api";
 import { PageShell } from "./PageShell";
 import { ReceiveCard } from "./ReceiveCard";
 import { GOAL_PRESETS } from "./savings";
+import { FaceIdChoice } from "./FaceIdChoice";
+import type { OwnerSecret } from "./ownerUnlock";
+import { passkeyErrorMessage } from "./unlockErrors";
 import { Button } from "./ui";
 import {
   LOCK_MONTHS,
@@ -29,7 +32,7 @@ const TITLES: Record<Step, string> = {
   what: "What are you locking for?",
   length: "For how long?",
   confirm: "Lock it?",
-  password: "Your password",
+  password: "Confirm it's you",
   done: "Locked",
 };
 
@@ -101,7 +104,7 @@ export function LockGoalPage({ onNavigate }: { onNavigate: (r: Route) => void })
   const dates = lockDates(months, vault.timelock_blocks, demo);
   const back = () => (step === "what" || step === "done" ? onNavigate("dashboard") : window.history.back());
 
-  async function lockIt() {
+  async function lockIt(secret: OwnerSecret = { kind: "password", password }) {
     if (!activeId) return;
     setBusy(true);
     setError(null);
@@ -109,7 +112,7 @@ export function LockGoalPage({ onNavigate }: { onNavigate: (r: Route) => void })
     try {
       const r = await createLockedGoal({
         parentId: activeId,
-        password,
+        secret,
         title: title.trim(),
         months,
         demo,
@@ -121,7 +124,10 @@ export function LockGoalPage({ onNavigate }: { onNavigate: (r: Route) => void })
       setStep("done");
       window.scrollTo(0, 0);
     } catch (e) {
-      setError(e instanceof WrongPassword ? e.message : e instanceof Error ? e.message : String(e));
+      setError(
+        passkeyErrorMessage(e) ??
+          (e instanceof WrongPassword ? e.message : e instanceof Error ? e.message : String(e)),
+      );
     } finally {
       setBusy(false);
     }
@@ -232,6 +238,15 @@ export function LockGoalPage({ onNavigate }: { onNavigate: (r: Route) => void })
       ) : null}
 
       {step === "password" ? (
+        <FaceIdChoice
+          vaultId={activeId}
+          busy={busy}
+          busyLabel={`Locking… ${pct}%`}
+          error={error}
+          onFaceId={(keks) => {
+            if (!busy) void lockIt({ kind: "passkey", keks });
+          }}
+        >
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -259,6 +274,7 @@ export function LockGoalPage({ onNavigate }: { onNavigate: (r: Route) => void })
             {busy ? `Locking… ${pct}%` : "Lock it"}
           </Button>
         </form>
+        </FaceIdChoice>
       ) : null}
 
       {step === "done" && made ? (

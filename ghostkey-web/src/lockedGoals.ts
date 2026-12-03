@@ -8,6 +8,7 @@
  * password, the same as a vault whose heir is chosen later, so the owner
  * can pass it on afterwards with the usual "choose who inherits" step.
  */
+import type { OwnerSecret } from "./ownerUnlock";
 import { api } from "./api";
 import type { Network } from "./crypto/keygen";
 import { getVaultMeta, getVaultOwnerToken, saveVaultMeta } from "./vaultStore";
@@ -72,7 +73,8 @@ export class WrongPassword extends Error {}
  */
 export async function createLockedGoal(opts: {
   parentId: string;
-  password: string;
+  /** The password, or Face ID (see ownerUnlock.ts). */
+  secret: OwnerSecret;
   title: string;
   months: LockMonths;
   demo: boolean;
@@ -80,8 +82,13 @@ export async function createLockedGoal(opts: {
 }): Promise<{ id: string; until: number; heirAt: number }> {
   // Loaded here, not at the top: Home imports this file for its plan
   // list and shouldn't carry the key code.
-  const [{ generateParty }, { hashEmailForLookup, sealHeirLaterWithKek, sealWithKey, unsealOwnerKeepKek }] =
-    await Promise.all([import("./crypto/keygen"), import("./crypto/sealing")]);
+  const [{ generateParty }, { hashEmailForLookup, sealHeirLaterWithKek, sealWithKey }, { openOwnerKeepKek }, passkey] =
+    await Promise.all([
+      import("./crypto/keygen"),
+      import("./crypto/sealing"),
+      import("./ownerUnlock"),
+      import("./crypto/passkey"),
+    ]);
   const parent = getVaultMeta(opts.parentId);
   const token = getVaultOwnerToken(opts.parentId);
   if (!parent || !token) throw new Error("Sign in again, then lock a goal.");
@@ -99,18 +106,18 @@ export async function createLockedGoal(opts: {
   let ownerXprv: string;
   let kek: Uint8Array;
   try {
-    const unsealed = await unsealOwnerKeepKek({
-      password: opts.password,
-      passwordSalt: blobs.password_salt_b64,
-      memKiB: blobs.password_kdf_mem_kib,
-      iters: blobs.password_kdf_iters,
-      ownerXprvBlob: { v: 1, ct: blobs.owner_xprv_ct_b64, nonce: blobs.owner_xprv_nonce_b64 },
-      ownerTokenBlob: { v: 1, ct: blobs.owner_token_ct_b64, nonce: blobs.owner_token_nonce_b64 },
-      onProgress: (p) => opts.onProgress?.(Math.round(p * 100)),
-    });
+    const unsealed = await openOwnerKeepKek(opts.secret, blobs, (p) => opts.onProgress?.(Math.round(p * 100)));
     ownerXprv = unsealed.ownerXprv;
     kek = unsealed.kek;
-  } catch {
+  } catch (e) {
+    // Face ID failures keep their own words (see unlockErrors.ts).
+    if (
+      e instanceof passkey.PasskeyCancelled ||
+      e instanceof passkey.PasskeyMissingKey ||
+      e instanceof passkey.PasskeyUnavailable
+    ) {
+      throw e;
+    }
     throw new WrongPassword("That password didn't unlock your vault.");
   }
 

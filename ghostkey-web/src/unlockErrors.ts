@@ -1,4 +1,13 @@
 import { ApiError } from "./api";
+import { PasskeyCancelled, PasskeyMissingKey, PasskeyUnavailable } from "./crypto/passkey";
+
+/** Plain words for a Face ID / fingerprint failure, or null if it wasn't one. */
+export function passkeyErrorMessage(e: unknown): string | null {
+  if (e instanceof PasskeyCancelled) return "Face ID or fingerprint didn't go through. Try again, or use your password.";
+  if (e instanceof PasskeyMissingKey) return "Face ID can't open this yet. Use your password this time.";
+  if (e instanceof PasskeyUnavailable) return "Face ID isn't working here. Use your password.";
+  return null;
+}
 
 /**
  * Whether a thrown error is AEAD decryption failing, which is the only
@@ -23,6 +32,8 @@ export function isUnsealFailure(e: unknown): boolean {
  */
 export function unlockErrorMessage(e: unknown): string {
   if (e instanceof ApiError) return e.message;
+  const passkey = passkeyErrorMessage(e);
+  if (passkey) return passkey;
   if (isUnsealFailure(e)) {
     return "That password didn't unlock the vault. Check it and try again.";
   }

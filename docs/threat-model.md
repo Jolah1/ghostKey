@@ -679,8 +679,8 @@ otherwise lost local credentials.
   password opens that blob locally. The form values are not persisted and no
   email message, recovery endpoint, or link is involved. Browser-profile
   extraction exposes only the password-encrypted token after lock; extraction
-  while the session is active can still expose the live bearer token. A future
-  device passkey could strengthen that boundary further.
+  while the session is active can still expose the live bearer token. Face ID
+  / fingerprint unlock (R16) is an opt-in second way to open the same lock.
 - Migration safety: an existing browser's first timeout caches the encrypted
   token but preserves the live token behind the UI until the owner enters the
   password and the two values match. This avoids stranding vaults whose old
@@ -688,6 +688,48 @@ otherwise lost local credentials.
   the historical placeholder, the proven password re-seals the still-live
   token and updates the authenticated server copy before local removal.
   Subsequent timeouts remove the validated live token from storage.
+
+### R16. Face ID / fingerprint unlock keeps a passkey-sealed password key on the device
+Opt-in, per device. After a password sign-in the owner can turn on Face ID
+or a fingerprint (a WebAuthn passkey with the PRF extension, user
+verification required). The browser seals the password key (the Argon2id
+output that opens the owner key and the sign-in pass) under
+HKDF(PRF output, owner email hash) with XChaCha20-Poly1305 and keeps that
+ciphertext in this browser's storage (`gk:passkeyUnlock`). Face ID then
+replaces typing the password for signing in, sending, refreshing a deposit,
+moving to the new format and locking a goal. Adding a new heir still asks
+for the password, because it seals new material under the password itself.
+Source: [`crypto/passkey.ts`](../ghostkey-web/src/crypto/passkey.ts),
+[`ownerUnlock.ts`](../ghostkey-web/src/ownerUnlock.ts).
+
+- Unchanged: the owner's Bitcoin key is still never stored on the device;
+  it is fetched sealed and opened in memory, as with the password. Nothing
+  new goes to the server, and the password works everywhere as before.
+- Better: no password is typed on that device, so keyloggers, shoulder
+  surfing and look-alike sites asking for the password get nothing there.
+  The stored copy is 256-bit-keyed ciphertext with no password to guess
+  offline; opening it needs the authenticator plus user verification.
+- Accepted residual risk: whoever can pass the device's own user
+  verification (Face ID, fingerprint, or the phone's passcode as its
+  fallback) can sign in and send. The owner chose this, like a mobile
+  wallet that sends with Face ID. Owners should keep a phone passcode
+  others don't know.
+- Not addressed: code delivered to the page (R13), a malicious browser
+  extension, or malware on an unlocked device. These see the key when it
+  is opened, whichever way it is opened.
+- Synced passkeys (iCloud Keychain, Google Password Manager) copy the
+  passkey to the owner's other devices, but the sealed copy stays in one
+  browser, so another device can't use Face ID until it is turned on there.
+- Turning it off on the sign-in screen, or removing the last vault from
+  the device, deletes the copy and asks the browser to forget the passkey
+  where it supports that.
+- Verified: `src/crypto/passkey.test.ts` (round trip, wrong owner, wrong
+  passkey, no PRF, cancelled) and `e2e/passkey.spec.ts` (real Chrome with
+  a virtual authenticator: offer, unlock and a browser-signed send with no
+  password typed, turn off, a device without PRF, and Safari's behaviour of
+  giving the secret only on a later prompt). Face ID is asked for at the
+  tap itself, before any network wait, because Safari refuses a prompt
+  that doesn't follow a tap.
 
 ---
 

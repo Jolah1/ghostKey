@@ -72,6 +72,17 @@ import {
   type LockedOwnerToken,
 } from "./vaultStore";
 import type { Route } from "./App";
+import {
+  disablePasskey,
+  enablePasskey,
+  hidePasskeyOffer,
+  kekCacheKey,
+  openPasskey,
+  passkeyFor,
+  PasskeyMissingKey,
+  shouldOfferPasskey,
+} from "./crypto/passkey";
+import { passkeyErrorMessage } from "./unlockErrors";
 
 const PLACEHOLDER_OWNER_TOKEN = "ghostkey-placeholder-owner-token-v1";
 
@@ -109,6 +120,8 @@ type Phase =
   | { kind: "exchanging" }
   | { kind: "ready" }
   | { kind: "unsealing"; vaultId: string; progress: number }
+  /** Signed in with the password: offer Face ID for next time. */
+  | { kind: "offer-passkey"; enabling: boolean; confirm?: boolean }
   | { kind: "done" };
 
 export function SignInPortal({
@@ -152,6 +165,56 @@ export function SignInPortal({
   // on this device, so asking the user to retype it adds no protection.
   // Show it and ask only for the password.
   const storedEmail = trustedUnlock ? (localMeta?.owner.address ?? "") : "";
+  const storedEmailHash = storedEmail ? hashEmailForLookup(storedEmail) : null;
+  // Face ID is on for this owner on this device: it's the way in, with
+  // the password one tap away.
+  const [usePasswordHere, setUsePasswordHere] = useState(false);
+  const [passkeyOff, setPasskeyOff] = useState(false);
+  const faceIdUnlock =
+    trustedUnlock && !usePasswordHere && !passkeyOff && Boolean(passkeyFor(storedEmailHash));
+  // The password keys from a password sign-in, held only while the
+  // "Use Face ID next time?" offer is on screen. Wiped either way.
+  const offerKeks = useRef<Map<string, Uint8Array> | null>(null);
+  // Some phones (Safari) need a second Face ID to finish, and only
+  // straight after a tap: this resolves from the "Confirm" tap.
+  const confirmTap = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      for (const k of offerKeks.current?.values() ?? []) k.fill(0);
+      offerKeks.current = null;
+    },
+    [],
+  );
+
+  function finishTrustedUnlock() {
+    for (const k of offerKeks.current?.values() ?? []) k.fill(0);
+    offerKeks.current = null;
+    setPhase({ kind: "done" });
+    onUnlock?.();
+  }
+
+  async function turnOnFaceId() {
+    const keks = offerKeks.current;
+    if (!keks || !storedEmailHash) {
+      finishTrustedUnlock();
+      return;
+    }
+    setError(null);
+    setPhase({ kind: "offer-passkey", enabling: true });
+    try {
+      await enablePasskey(keks, storedEmailHash, {
+        confirm: () =>
+          new Promise<void>((resolve) => {
+            confirmTap.current = resolve;
+            setPhase({ kind: "offer-passkey", enabling: false, confirm: true });
+          }),
+      });
+      finishTrustedUnlock();
+    } catch (e) {
+      setError(passkeyErrorMessage(e) ?? "Face ID couldn't be turned on. You can keep using your password.");
+      setPhase({ kind: "offer-passkey", enabling: false });
+    }
+  }
 
   useEffect(() => {
     if (!recoveryToken || exchangeStarted.current) return;
@@ -215,8 +278,8 @@ export function SignInPortal({
     }
   }
 
-  async function unlockTrustedDevice() {
-    if (!password) {
+  async function unlockTrustedDevice(how: "password" | "passkey" = "password") {
+    if (how === "password" && !password) {
       setError("Enter your password.");
       return;
     }
@@ -227,8 +290,12 @@ export function SignInPortal({
 
     setError(null);
     setPhase({ kind: "unsealing", vaultId: localVaultId, progress: 0 });
+    // Face ID: the password keys come out of this device's passkey copy,
+    // so there's no Argon2 run. Wiped in the finally below.
+    let passkeyKeks: Map<string, Uint8Array> | null = null;
     try {
       const emailHash = hashEmailForLookup(storedEmail);
+      if (how === "passkey") passkeyKeks = await openPasskey(emailHash);
 
       // Vaults created before the trusted-device lock shipped hold a usable
       // owner token but no encrypted blob. Seed one from the server bundle so
@@ -286,9 +353,16 @@ export function SignInPortal({
       // slow derivation instead of one per heir.
       const keks = new Map<string, Uint8Array>();
       const kekFor = async (lock: LockedOwnerToken, index: number) => {
-        const cacheKey = `${lock.passwordSalt}:${lock.memKiB}:${lock.iters}`;
+        const cacheKey = kekCacheKey(lock.passwordSalt, lock.memKiB, lock.iters);
         const cached = keks.get(cacheKey);
         if (cached) return cached;
+        if (passkeyKeks) {
+          const fromPasskey = passkeyKeks.get(cacheKey);
+          if (!fromPasskey) throw new PasskeyMissingKey("no key for this vault");
+          const copy = new Uint8Array(fromPasskey);
+          keks.set(cacheKey, copy);
+          return copy;
+        }
         const kek = await deriveOwnerKek(
           password,
           b64decode(lock.passwordSalt),
@@ -355,17 +429,33 @@ export function SignInPortal({
           }
           tokens[meta.id] = decryptedToken;
         }
+        // Keep copies for the Face ID offer, before the keys are wiped.
+        if (how === "password" && shouldOfferPasskey(emailHash) && tokens[localVaultId]) {
+          offerKeks.current = new Map([...keks].map(([k, v]) => [k, new Uint8Array(v)]));
+        }
       } finally {
         for (const kek of keks.values()) kek.fill(0);
       }
       if (!tokens[localVaultId] || !unlockVaultCredentials(tokens)) {
         throw new Error("The saved credential could not be restored.");
       }
-      setPhase({ kind: "done" });
-      // Signing in with your password counts as a check-in.
+      // Signing in, with the password or Face ID, counts as a check-in.
       void checkInAfterSignIn();
+      if (offerKeks.current) {
+        setPhase({ kind: "offer-passkey", enabling: false });
+        return;
+      }
+      setPhase({ kind: "done" });
       onUnlock?.();
     } catch (e) {
+      for (const k of offerKeks.current?.values() ?? []) k.fill(0);
+      offerKeks.current = null;
+      const passkeyMessage = passkeyErrorMessage(e);
+      if (passkeyMessage) {
+        setError(passkeyMessage);
+        setPhase({ kind: "idle" });
+        return;
+      }
       const message = e instanceof Error ? e.message : String(e);
       // The email is the stored one, so a mismatch means the saved
       // credential itself is off, not a typo. Point at the email link.
@@ -379,6 +469,8 @@ export function SignInPortal({
         setError(wrongPassword ? "Wrong password. Try again." : message);
       }
       setPhase({ kind: "idle" });
+    } finally {
+      for (const k of passkeyKeks?.values() ?? []) k.fill(0);
     }
   }
 
@@ -603,6 +695,64 @@ export function SignInPortal({
     onNavigate("dashboard");
   }
 
+  if (phase.kind === "offer-passkey") {
+    return (
+      <main className="bg-app fade-in">
+        <div className="mx-auto max-w-md px-5 py-12 md:py-16">
+          <header>
+            <h1 className="m-0 font-display text-[32px] font-extrabold leading-[1.1] tracking-[-0.02em] text-[var(--text)]">
+              {phase.confirm ? "One more time" : "Use Face ID next time?"}
+            </h1>
+            <p className="m-0 mt-2.5 text-[17px] leading-normal text-muted">
+              {phase.confirm
+                ? "Confirm with Face ID or your fingerprint to finish."
+                : "Open GhostKey and send with Face ID or your fingerprint. Your password still works."}
+            </p>
+          </header>
+          <div className="mt-10">
+            {error ? (
+              <div className="mb-4">
+                <InlineAlert tone="alarm">{error}</InlineAlert>
+              </div>
+            ) : null}
+            <Button
+              type="button"
+              size="lg"
+              className="w-full"
+              loading={phase.enabling}
+              onClick={() => {
+                if (phase.confirm && confirmTap.current) {
+                  // Resolving here keeps the second prompt inside this tap.
+                  const go = confirmTap.current;
+                  confirmTap.current = null;
+                  setPhase({ kind: "offer-passkey", enabling: true, confirm: true });
+                  go();
+                  return;
+                }
+                void turnOnFaceId();
+              }}
+            >
+              {phase.confirm ? "Confirm" : "Turn on"}
+            </Button>
+            {!phase.enabling ? (
+              <button
+                type="button"
+                className="mt-5 block w-full text-center text-sm font-medium text-muted underline-offset-2 hover:text-[var(--text)] hover:underline"
+                onClick={() => {
+                  confirmTap.current = null;
+                  hidePasskeyOffer();
+                  finishTrustedUnlock();
+                }}
+              >
+                Not now
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="bg-app fade-in">
       <div className="mx-auto max-w-md px-5 py-12 md:py-16">
@@ -615,7 +765,9 @@ export function SignInPortal({
               : "Open your savings on this device"}
           </h1>
           <p className="m-0 mt-2.5 text-[17px] leading-normal text-muted">
-            {trustedUnlock
+            {faceIdUnlock
+              ? "Signing in is your check-in."
+              : trustedUnlock
               ? `Signing in is your check-in. Enter the password for ${maskEmail(storedEmail)}.`
               : recoveryToken
               ? "Enter the password you chose at setup."
@@ -652,7 +804,7 @@ export function SignInPortal({
             </Field>
           ) : null}
 
-          {recoveryToken || trustedUnlock ? <Field label="Password">
+          {(recoveryToken || trustedUnlock) && !faceIdUnlock ? <Field label="Password">
             <div className="relative">
               <input
                 type={showPassword ? "text" : "password"}
@@ -731,31 +883,85 @@ export function SignInPortal({
             </div>
           ) : null}
 
-          <div className="mt-6">
-            <Button
-              type="submit"
-              size="lg"
-              loading={
-                phase.kind === "looking" ||
-                phase.kind === "exchanging" ||
-                phase.kind === "unsealing" ||
-                phase.kind === "done"
-              }
-              disabled={
-                phase.kind === "looking" ||
-                phase.kind === "sent" ||
-                phase.kind === "exchanging" ||
-                phase.kind === "unsealing" ||
-                phase.kind === "done" ||
-                (Boolean(recoveryToken) && bundles.length === 0)
-              }
+          {faceIdUnlock ? (
+            <div className="mt-6">
+              <Button
+                type="button"
+                size="lg"
+                className="w-full"
+                loading={phase.kind === "unsealing" || phase.kind === "done"}
+                onClick={() => void unlockTrustedDevice("passkey")}
+              >
+                Unlock with Face ID or fingerprint
+              </Button>
+              {phase.kind === "idle" ? (
+                <button
+                  type="button"
+                  className="mt-5 block w-full text-center text-sm font-medium text-accent underline-offset-2 hover:underline"
+                  onClick={() => {
+                    setUsePasswordHere(true);
+                    setError(null);
+                  }}
+                >
+                  Use password instead
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="mt-6">
+              <Button
+                type="submit"
+                size="lg"
+                loading={
+                  phase.kind === "looking" ||
+                  phase.kind === "exchanging" ||
+                  phase.kind === "unsealing" ||
+                  phase.kind === "done"
+                }
+                disabled={
+                  phase.kind === "looking" ||
+                  phase.kind === "sent" ||
+                  phase.kind === "exchanging" ||
+                  phase.kind === "unsealing" ||
+                  phase.kind === "done" ||
+                  (Boolean(recoveryToken) && bundles.length === 0)
+                }
+              >
+                {recoveryToken || trustedUnlock
+                  ? "Unlock vault"
+                  : "Email me a sign-in link"}
+              </Button>
+            </div>
+          )}
+          {trustedUnlock && usePasswordHere && !passkeyOff && passkeyFor(storedEmailHash) && phase.kind === "idle" ? (
+            <button
+              type="button"
+              className="mt-5 block w-full text-center text-sm font-medium text-accent underline-offset-2 hover:underline"
+              onClick={() => {
+                setUsePasswordHere(false);
+                setError(null);
+              }}
             >
-              {recoveryToken || trustedUnlock
-                ? "Unlock vault"
-                : "Email me a sign-in link"}
-            </Button>
-          </div>
+              Use Face ID or fingerprint instead
+            </button>
+          ) : null}
         </form>
+
+        {faceIdUnlock && phase.kind === "idle" ? (
+          <div className="mt-10 text-center text-xs text-muted">
+            <button
+              type="button"
+              className="underline hover:text-[var(--text)]"
+              onClick={() => {
+                disablePasskey();
+                setPasskeyOff(true);
+                setError(null);
+              }}
+            >
+              Turn off Face ID on this device
+            </button>
+          </div>
+        ) : null}
 
         {trustedUnlock ? (
           <div className="mt-10 border-t border-app pt-6 text-center text-xs text-muted">
