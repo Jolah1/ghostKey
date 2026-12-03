@@ -154,10 +154,10 @@ function ClaimHeader() {
   return (
     <header className="border-b border-app">
       <div className="mx-auto flex h-[60px] max-w-xl items-center justify-between px-5 md:px-8">
-        <span className="flex items-center gap-2.5 font-display text-lg font-bold tracking-tight">
+        <a href="/" className="flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-[var(--text)] no-underline">
           <img src="/brand-mark.png" alt="" className="h-7 w-7 rounded-lg" />
           <span>ghost<span className="text-accent">Key</span></span>
-        </span>
+        </a>
         <div className="flex items-center gap-3">
           <LanguageToggle />
           <span className="hidden text-xs text-muted sm:inline">{v.claim.header}</span>
@@ -420,7 +420,9 @@ function DrillFlow({ view, token }: { view: ClaimView; token: string }) {
             {d.doneTitle}
           </h1>
           <p className="mt-4 text-muted">{d.doneBody}</p>
-          <p className="mt-3 text-sm text-dim">{d.doneClose}</p>
+          <a href="/" className="btn btn-primary mt-8 inline-flex px-7 py-3.5 text-base" data-testid="drill-home">
+            {d.doneClose}
+          </a>
         </div>
       )}
     </section>
