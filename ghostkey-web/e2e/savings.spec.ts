@@ -77,7 +77,7 @@ test("savings card: totals, then a goal with progress and pace", async ({ page }
   await page.goto(`${base}/#/dashboard`);
 
   // Home is the savings hero and nothing else: balance and three buttons.
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dashboard");
   await expect(page.getByText("All your savings")).toBeVisible();
   await expect(page.getByTestId("savings-balance")).toHaveText("250,000 sats");
   await expect(page.getByTestId("savings-card")).toHaveCount(0);

@@ -156,12 +156,10 @@ function Hero({ onNavigate, locked }: Props & { locked: boolean }) {
         <h1 className="m-0 font-display text-[clamp(48px,6.4vw,84px)] font-extrabold leading-[0.98] tracking-[-0.035em] text-[var(--text)]">
           Stack sats.
           <br />
-          <span className="text-accent">{locked ? "Lock them for big things." : "Build your future."}</span>
+          <span className="text-accent">Build your future.</span>
         </h1>
         <p className="m-0 max-w-[34ch] text-xl leading-relaxed text-muted">
-          {locked
-            ? "Pick a goal and a date. Nobody can open it early. Not even us."
-            : "Save toward the big things, on your own key. If you ever stop showing up, it goes to the people you choose."}
+          Save toward the big things, on your own key. If you ever stop showing up, it goes to the people you choose.
         </p>
       </div>
       <div className="relative flex min-w-0 justify-center lg:col-start-2 lg:row-span-2 lg:row-start-1">

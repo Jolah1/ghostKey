@@ -101,7 +101,7 @@ test("signed in: no mainnet banner, a tidy menu, and the AI chat opens from it",
 
   await page.getByRole("button", { name: "Open menu" }).click();
   const menu = page.locator("#mobile-menu");
-  for (const item of ["Home", "Activity", "Goals", "Inheritance", "Recovery files", "Help", "Ask GhostKey AI"]) {
+  for (const item of ["Dashboard", "Activity", "Goals", "Inheritance", "Recovery files", "Help", "Ask GhostKey AI"]) {
     await expect(menu.getByRole("button", { name: item, exact: true })).toBeVisible();
   }
   // The heirs' own page stays off the signed-in menu.

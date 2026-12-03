@@ -1227,7 +1227,7 @@ function Greeting({
 
   // Everyday Home needs no headline: the savings card says it all. The
   // heading stays for screen readers.
-  if (everyday) return <h1 className="sr-only">Home</h1>;
+  if (everyday) return <h1 className="sr-only">Dashboard</h1>;
   return (
     <div>
       <h1 className="font-serif text-3xl md:text-4xl">{headline}</h1>

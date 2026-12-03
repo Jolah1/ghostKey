@@ -131,7 +131,7 @@ test("once locked goals are live, the page offers them", async ({ page }) => {
   await mockServer(page, true);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`${base}/#/`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Stack sats.Lock them for big things.");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Stack sats.Build your future.");
   await expect(page.getByRole("timer", { name: "Time until it unlocks" })).toBeVisible();
   const lengths = page.getByRole("group", { name: "Lock length" });
   await expect(lengths.getByRole("button")).toHaveText(["3 mo", "6 mo", "12 mo"]);
@@ -139,5 +139,5 @@ test("once locked goals are live, the page offers them", async ({ page }) => {
   const inAYear = new Date();
   inAYear.setMonth(inAYear.getMonth() + 12);
   await expect(page.getByText(inAYear.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))).toBeVisible();
-  await expect(page.getByText("Nobody can open it early. Not even us.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Lock it" })).toBeVisible();
 });
