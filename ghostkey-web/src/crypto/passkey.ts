@@ -5,7 +5,8 @@
  * What it stores: the password key (the Argon2id output of the owner's
  * password, which opens the sealed owner key and sign-in pass) sealed
  * under a key only this passkey can produce (the WebAuthn PRF extension).
- * That sealed copy stays in this browser's storage. Face ID or a
+ * That sealed copy stays in this browser's storage, one per owner, so two
+ * accounts on one phone each keep their own. Face ID or a
  * fingerprint produces the PRF secret, which opens the copy, so the
  * owner skips typing the password and the slow password step.
  *
@@ -67,22 +68,34 @@ function plainBytes(b: Uint8Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(b);
 }
 
-function readRecord(): PasskeyRecord | null {
+function validRecord(r: unknown): r is PasskeyRecord {
+  const x = r as PasskeyRecord | null;
+  return Boolean(x && x.v === 1 && x.emailHash && x.credentialId && x.prfSalt && x.blob?.ct);
+}
+
+/** Every owner's copy on this device, one per owner. Older builds kept a
+ *  single record (one owner per device); it reads as a list of one. */
+function readRecords(): PasskeyRecord[] {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return null;
-    const r = JSON.parse(raw) as PasskeyRecord;
-    return r && r.v === 1 && r.credentialId && r.prfSalt && r.blob?.ct ? r : null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    return list.filter(validRecord);
   } catch {
-    return null;
+    return [];
   }
+}
+
+function writeRecords(records: PasskeyRecord[]): void {
+  if (records.length === 0) localStorage.removeItem(STORE_KEY);
+  else localStorage.setItem(STORE_KEY, JSON.stringify(records));
 }
 
 /** The passkey set up on this device for this owner, if any. */
 export function passkeyFor(emailHash: string | null | undefined): PasskeyRecord | null {
   if (!emailHash) return null;
-  const r = readRecord();
-  return r && r.emailHash === emailHash ? r : null;
+  return readRecords().find((r) => r.emailHash === emailHash) ?? null;
 }
 
 /** Whether this browser could make a passkey at all. PRF support is only
@@ -254,7 +267,7 @@ export async function enablePasskey(
   wrap.fill(0);
   plain.fill(0);
 
-  const previous = readRecord();
+  const previous = passkeyFor(emailHash);
   const record: PasskeyRecord = {
     v: 1,
     emailHash,
@@ -264,7 +277,8 @@ export async function enablePasskey(
     blob,
     createdAt: new Date().toISOString(),
   };
-  localStorage.setItem(STORE_KEY, JSON.stringify(record));
+  // Replace only this owner's copy: another account on this phone keeps its own.
+  writeRecords([...readRecords().filter((r) => r.emailHash !== emailHash), record]);
   if (previous && previous.credentialId !== credentialId) forgetCredential(previous.credentialId, previous.rpId);
 }
 
@@ -295,13 +309,16 @@ export async function openPasskey(emailHash: string): Promise<Map<string, Uint8A
   }
 }
 
-/** Turn Face ID off on this device. The password is unaffected. */
-export function disablePasskey(): void {
-  const r = readRecord();
+/** Turn Face ID off on this device for one owner. Other accounts on this
+ *  phone keep theirs. The password is unaffected. */
+export function disablePasskey(emailHash: string): void {
+  const records = readRecords();
+  const r = records.find((x) => x.emailHash === emailHash);
+  if (!r) return;
   try {
-    localStorage.removeItem(STORE_KEY);
+    writeRecords(records.filter((x) => x !== r));
   } catch {
     /* ignore */
   }
-  if (r) forgetCredential(r.credentialId, r.rpId);
+  forgetCredential(r.credentialId, r.rpId);
 }

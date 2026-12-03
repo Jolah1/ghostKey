@@ -396,6 +396,58 @@ export function getTrustedVaultId(): string | null {
   return getAllVaultMetas().find((m) => canLocalUnlock(m.id))?.id ?? null;
 }
 
+/** One owner account this device can open without an email link. */
+export interface KnownAccount {
+  /** The owner email as stored with the vault. */
+  email: string;
+  /** The vault to open for it: the active one if it's this account's. */
+  vaultId: string;
+}
+
+function sameEmail(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
+ * Every owner account this device can open locally, the active one first.
+ * Two accounts on one phone both show here, so neither needs an email link.
+ */
+export function getKnownAccounts(): KnownAccount[] {
+  const active = getTrustedVaultId();
+  const out: KnownAccount[] = [];
+  const metas = getAllVaultMetas().filter((m) => canLocalUnlock(m.id));
+  // The active vault first, then main savings before locked goals.
+  metas.sort((a, b) =>
+    a.id === active ? -1 : b.id === active ? 1 : Number(Boolean(a.locked)) - Number(Boolean(b.locked)),
+  );
+  for (const m of metas) {
+    const email = m.owner.address.trim();
+    if (!/^.+@.+\..+$/.test(email)) continue;
+    if (out.some((a) => sameEmail(a.email, email))) continue;
+    out.push({ email, vaultId: m.id });
+  }
+  return out;
+}
+
+/** The known account for this email, if this device holds one. */
+export function knownAccountFor(email: string): KnownAccount | null {
+  return getKnownAccounts().find((a) => sameEmail(a.email, email)) ?? null;
+}
+
+/**
+ * Sign every account out on this device: each live token goes back to
+ * its password-locked copy. Vaults without one (very old setups) can't
+ * be locked this way and stay open; returns false if any did.
+ */
+export function lockAllCredentials(): boolean {
+  let all = true;
+  for (const m of getAllVaultMetas()) {
+    if (!getVaultOwnerToken(m.id)) continue;
+    if (!m.ownerTokenLock || !lockVaultCredential(m.id, m.ownerTokenLock)) all = false;
+  }
+  return all;
+}
+
 /**
  * Return every vault sharing the given `groupId`, in stable creation
  * order. Used by the Dashboard to render a multi-heir group as one

@@ -176,8 +176,44 @@ describe("passkey unlock", () => {
     localStorage.clear();
     await enablePasskey(new Map([["a:1:1", new Uint8Array(32)]]), EMAIL);
     expect(shouldOfferPasskey(EMAIL)).toBe(false);
-    disablePasskey();
+    disablePasskey(EMAIL);
     expect(passkeyFor(EMAIL)).toBeNull();
+  });
+
+  it("two accounts on one phone each keep their own Face ID", async () => {
+    const OTHER = "other-owner-hash";
+    const a = new Uint8Array(32).fill(1);
+    const b = new Uint8Array(32).fill(2);
+    await enablePasskey(new Map([["a:1:1", a]]), EMAIL);
+    await enablePasskey(new Map([["b:1:1", b]]), OTHER);
+    expect((await openPasskey(EMAIL)).get("a:1:1")).toEqual(a);
+    expect((await openPasskey(OTHER)).get("b:1:1")).toEqual(b);
+
+    // Turning it on again replaces only that account's copy.
+    const a2 = new Uint8Array(32).fill(3);
+    await enablePasskey(new Map([["a:1:1", a2]]), EMAIL);
+    expect((await openPasskey(EMAIL)).get("a:1:1")).toEqual(a2);
+    expect((await openPasskey(OTHER)).get("b:1:1")).toEqual(b);
+
+    // Turning it off for one leaves the other on.
+    disablePasskey(EMAIL);
+    expect(passkeyFor(EMAIL)).toBeNull();
+    expect(passkeyFor(OTHER)).not.toBeNull();
+    disablePasskey(OTHER);
+    expect(localStorage.getItem("gk:passkeyUnlock")).toBeNull();
+  });
+
+  it("a phone set up before this keeps its Face ID", async () => {
+    const k = new Uint8Array(32).fill(9);
+    await enablePasskey(new Map([["a:1:1", k]]), EMAIL);
+    // Older builds stored one record, not a list.
+    const [record] = JSON.parse(localStorage.getItem("gk:passkeyUnlock")!);
+    localStorage.setItem("gk:passkeyUnlock", JSON.stringify(record));
+    expect(passkeyFor(EMAIL)).not.toBeNull();
+    expect((await openPasskey(EMAIL)).get("a:1:1")).toEqual(k);
+    // Adding a second account keeps the first.
+    await enablePasskey(new Map([["b:1:1", k]]), "other-owner-hash");
+    expect(passkeyFor(EMAIL)).not.toBeNull();
   });
 
   it("opens the owner key with Face ID, the same as with the password", async () => {

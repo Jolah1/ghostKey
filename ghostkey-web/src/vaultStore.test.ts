@@ -3,6 +3,7 @@ import {
   canLocalUnlock,
   getActiveVaultId,
   getAllVaultMetas,
+  getKnownAccounts,
   getTrustedVaultId,
   getVaultMeta,
   getVaultsByGroup,
@@ -10,6 +11,8 @@ import {
   setActiveVaultId,
   getVaultOwnerToken,
   hasLockedVaultCredential,
+  knownAccountFor,
+  lockAllCredentials,
   lockVaultCredential,
   saveVaultCredentialLock,
   saveVaultMeta,
@@ -390,5 +393,71 @@ describe("shares come back oldest first", () => {
     saveShare("aaa", "2026-08-01T00:00:00Z");
 
     expect(getAllVaultMetas().map((v) => v.id)).toEqual(["aaa", "bbb"]);
+  });
+});
+
+describe("two accounts on one phone", () => {
+  beforeEach(() => {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: globalThis });
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: memoryStorage() });
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: memoryStorage() });
+  });
+
+  const lock = (hash: string) => ({
+    passwordSalt: "c2FsdA==",
+    memKiB: 1024,
+    iters: 1,
+    ownerTokenBlob: { v: 1 as const, ct: "Y3Q=", nonce: "bm9uY2U=" },
+    ownerEmailHash: hash,
+    validated: true,
+  });
+
+  function twoAccounts() {
+    for (const [id, address, at] of [
+      ["first-main", "first@example.com", "2026-08-01T00:00:00Z"],
+      ["first-goal", "first@example.com", "2026-08-02T00:00:00Z"],
+      ["second-main", "Second@Example.com", "2026-08-03T00:00:00Z"],
+    ] as const) {
+      saveVaultMeta({
+        id,
+        label: "Savings",
+        owner: { address },
+        heir: { name: "", email: "", address: "" },
+        createdAt: at,
+        ownerToken: `${id}-token`,
+        ...(id === "first-goal"
+          ? { locked: { parentId: "first-main", title: "Goal", until: 1, heirAt: 2 } }
+          : {}),
+      });
+      saveVaultCredentialLock(id, lock(address));
+    }
+  }
+
+  it("lists each account once, the active one first", () => {
+    twoAccounts();
+    setActiveVaultId("second-main");
+    expect(getKnownAccounts()).toEqual([
+      { email: "Second@Example.com", vaultId: "second-main" },
+      { email: "first@example.com", vaultId: "first-main" },
+    ]);
+    expect(knownAccountFor("  second@example.com ")?.vaultId).toBe("second-main");
+    expect(knownAccountFor("stranger@example.com")).toBeNull();
+  });
+
+  it("an account's main savings opens, not its locked goal", () => {
+    twoAccounts();
+    setActiveVaultId("second-main");
+    expect(getKnownAccounts()[1].vaultId).toBe("first-main");
+  });
+
+  it("switching signs every account out on this phone", () => {
+    twoAccounts();
+    expect(lockAllCredentials()).toBe(true);
+    for (const id of ["first-main", "first-goal", "second-main"]) {
+      expect(getVaultOwnerToken(id)).toBeNull();
+      expect(hasLockedVaultCredential(id)).toBe(true);
+    }
+    // Still known: both accounts open from the sign-in screen.
+    expect(getKnownAccounts()).toHaveLength(2);
   });
 });
