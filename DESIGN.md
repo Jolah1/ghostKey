@@ -128,13 +128,13 @@ This is the most important section in the document. If you read one thing and re
 ### The server CANNOT
 
 - See the owner's seed phrase. Ever.
-- See the heir's seed phrase, in the default password-vault and CLI flows. (One exception: the optional F2 "heir has no wallet" flow derives the heir's key from the master key, so an operator holding the master key can reconstruct it. See "What about F2 vaults?" below.)
-- Sign a Bitcoin transaction in the steady state
-- Move coins on its own while a vault is checking in. The on-chain timelock blocks every spend path, and outside the F2 exception the script also requires a signature from a key the server never holds.
+- Open the heir's key in a heir-code vault (the default) or a CLI vault. (Older vaults made with an emailed claim link are the exception: whoever holds both the database and the master key can recover that heir's key. Bitcoin's lock still stops it spending early. See A2 and D2 in the threat model.)
+- Sign a Bitcoin transaction. Every signature is made in the owner's or heir's browser, or in their own wallet; the server only broadcasts.
+- Move coins on its own while a vault is checking in. The on-chain timelock blocks every spend path, and the script also requires a signature from a key the server never holds.
 - Reset the on-chain timelock. Bitcoin blocks cannot be rewound from off-chain.
 - Decrypt heir contact details if the master key environment variable is absent
 
-**What about F2 vaults?** The "heir has no Bitcoin wallet" option trades some of this away for convenience. The heir's key is derived from `(master_key, heir_email, vault_id)`, so an operator who holds the master key can reconstruct the heir's key and, once the timelock has matured, sign with it. Two things still hold: the owner's key is never reconstructable, and the timelock blocks any movement while the owner is checking in. This is an eyes-open tradeoff, written up as accepted risk R1 in the threat model. The default password-vault flow does not have this property.
+**What about F2 vaults?** Removed in November 2026 (#460). They derived the heir's key from the master key, so the server could rebuild it. No vault uses them now. Kept as history in R1 of the threat model.
 
 ### Why this boundary matters
 
