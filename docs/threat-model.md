@@ -468,6 +468,15 @@ the date. Source:
 [`descriptor.rs`](../crates/ghostkey-core/src/descriptor.rs) →
 `build_locked_descriptor_pair`.
 
+### D15. A vault holding money can't be deleted
+Deleting a vault (closing it in Settings, or removing an heir's share)
+deletes the server's copy of the owner's locked key. The server first
+scans the vault on the chain and refuses if it holds anything,
+confirmed or on the way, if the scan fails, or if a move to the new
+format hasn't gone out yet. Source:
+[`psbt_routes.rs`](../crates/ghostkey-server/src/psbt_routes.rs) →
+`ensure_vault_empty`; [`SettingsPage.tsx`](../ghostkey-web/src/SettingsPage.tsx).
+
 ---
 
 ## 4. Accepted risks

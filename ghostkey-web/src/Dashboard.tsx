@@ -112,8 +112,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
   const [demoMode, setDemoMode] = useState(false);
   // Whether the "Add a heir" modal is open.
   const [addHeirOpen, setAddHeirOpen] = useState(false);
-  // Whether the "Close this vault" confirmation is open.
-  const [closeOpen, setCloseOpen] = useState(false);
   // Heir management shows on the Inheritance page, where the heirs are the point.
   const manageOpen = view === "family";
   // Status of every share in this vault, keyed by share id. The share
@@ -290,8 +288,8 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
         `This revokes the inheritance plan for this heir:\n` +
         `  • ${heirName} can no longer claim through GhostKey.\n` +
         `  • Pending alarm notifications are cancelled.\n\n` +
-        `Your Bitcoin stays yours. GhostKey never held your keys, ` +
-        `so the funds remain spendable from your own wallet at any time.`,
+        `Their share must be empty first. If it still holds money, ` +
+        `send it to another wallet, then remove them.`,
     );
     if (!ok) return;
     try {
@@ -322,68 +320,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
     // Switch active to the first remaining sibling and reload so all
     // derived state (groupVaults, vault, events) refreshes.
     setActiveVaultId(remaining[0].id);
-    if (typeof window !== "undefined") window.location.reload();
-  }
-
-  // Closing the whole vault. This is the only way to end the last
-  // share, which is why it carries a full explanation instead of
-  // sitting in the heir list as one more "Remove". It deletes every
-  // share row and the local copies of them.
-  //
-  // It does nothing to the Bitcoin. The coins stay where they are and
-  // stay spendable from the owner's own wallet, and the timelock is
-  // baked into the address either way, so closing here cannot undo it.
-  async function onCloseVault() {
-    setError(null);
-    const pairs: Array<{ meta: VaultMeta; token: string }> = [];
-    const missing: string[] = [];
-    for (const g of groupVaults) {
-      const token = getVaultOwnerToken(g.id);
-      if (token) pairs.push({ meta: g, token });
-      else missing.push(g.heir.name || "an heir");
-    }
-    if (missing.length > 0) {
-      setCloseOpen(false);
-      setError(
-        `This browser doesn't have the owner credential for ${missing.join(
-          ", ",
-        )}. Sign in first, then close the vault.`,
-      );
-      return;
-    }
-    setBusy(true);
-    let done = 0;
-    for (const { meta: g, token } of pairs) {
-      try {
-        await api.deleteVault(g.id, token);
-      } catch (e) {
-        // A 404 means the row is already gone, so keep going and clean
-        // up locally. Anything else stops here and says how far it got,
-        // rather than leaving the owner thinking the vault is closed.
-        if (!(e instanceof ApiError && e.status === 404)) {
-          setBusy(false);
-          setCloseOpen(false);
-          setError(
-            `Closed ${done} of ${pairs.length} shares, then couldn't close ` +
-              `${g.heir.name || "one of them"}: ` +
-              `${e instanceof ApiError ? e.message : String(e)}. ` +
-              `Try again to finish.`,
-          );
-          return;
-        }
-      }
-      removeVaultMeta(g.id);
-      done += 1;
-    }
-    setBusy(false);
-    setCloseOpen(false);
-    // Other vaults may live on this device under a different email.
-    const elsewhere = getAllVaultMetas();
-    if (elsewhere.length === 0) {
-      setEmptied("closed");
-      return;
-    }
-    setActiveVaultId(elsewhere[0].id);
     if (typeof window !== "undefined") window.location.reload();
   }
 
@@ -435,12 +371,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
       isClaiming ||
       isClosed ||
       parseRfc(vault.next_deadline_at) < now);
-  // Whether every heir has claimed, and whether to offer closing the
-  // vault at all. See `vaultCloseState`.
-  const { allClaimed: allSharesClaimed, canClose } = vaultCloseState(
-    groupVaults,
-    shareStatus,
-  );
 
 
   if (view === "family") {
@@ -556,18 +486,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
                   >
                     Add heir
                   </Button>
-                  {/* Closing the vault: only once every heir has claimed,
-                      or when one share is left and there's no other way
-                      to end it. */}
-                  {canClose ? (
-                    <button
-                      type="button"
-                      onClick={() => setCloseOpen(true)}
-                      className="text-xs text-dim underline underline-offset-4 hover:text-muted"
-                    >
-                      Close this vault
-                    </button>
-                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -602,16 +520,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
             // the newly added sibling.
             if (typeof window !== "undefined") window.location.reload();
           }}
-        />
-      ) : null}
-
-      {closeOpen ? (
-        <CloseVaultDialog
-          shareCount={groupVaults.length}
-          allClaimed={allSharesClaimed}
-          busy={busy}
-          onCancel={() => setCloseOpen(false)}
-          onConfirm={onCloseVault}
         />
       ) : null}
 
@@ -722,16 +630,6 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
             // the newly added sibling.
             if (typeof window !== "undefined") window.location.reload();
           }}
-        />
-      ) : null}
-
-      {closeOpen ? (
-        <CloseVaultDialog
-          shareCount={groupVaults.length}
-          allClaimed={allSharesClaimed}
-          busy={busy}
-          onCancel={() => setCloseOpen(false)}
-          onConfirm={onCloseVault}
         />
       ) : null}
 
@@ -1799,129 +1697,6 @@ function HeirGroupList({
   );
 }
 
-/* --------------------------- Close vault dialog --------------------------- */
-
-/**
- * Closing the vault is the one destructive act GhostKey offers an
- * owner, so it gets a page of its own rather than a browser confirm.
- * Two things it has to say plainly, because getting either wrong
- * frightens people or misleads them:
- *
- *   - The Bitcoin is untouched. It never moved, and closing can't
- *     move it.
- *   - Closing does NOT undo the waiting period, and it does not reach
- *     into a recovery kit the heir already has. Saying otherwise would
- *     be the kind of impossibility claim this codebase doesn't make.
- */
-function CloseVaultDialog({
-  shareCount,
-  allClaimed,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  shareCount: number;
-  /** Every heir has already claimed, so the links being revoked are
-   *  spent ones. Softens the warning without hiding it. */
-  allClaimed: boolean;
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const [understood, setUnderstood] = useState(false);
-  const shares = shareCount === 1 ? "share" : "shares";
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="close-vault-title"
-    >
-      <div className="card relative w-full max-w-xl p-6 max-h-[90vh] overflow-y-auto">
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={onCancel}
-          disabled={busy}
-          className="absolute right-3 top-3 rounded-full p-2 text-muted hover:bg-surface-2 hover:text-[var(--text)]"
-        >
-          ✕
-        </button>
-
-        <h2 id="close-vault-title" className="font-serif text-2xl">
-          Close this vault?
-        </h2>
-        <p className="mt-2 text-sm text-muted">
-          This ends the plan we hold for you. It does not touch your money.
-        </p>
-
-        <p className="mt-5 text-xs uppercase tracking-wider text-dim">
-          What stays yours
-        </p>
-        <ul className="mt-2 space-y-2 text-sm text-muted">
-          <li>
-            Your Bitcoin stays where it is, in your own wallet. GhostKey
-            never held your keys, so there is nothing here to give back.
-          </li>
-          <li>
-            The waiting period is built into your Bitcoin address.
-            Closing here cannot change that. If you gave an heir their
-            recovery kit, they still have it. To end the plan on the
-            Bitcoin side too, move your coins to a fresh wallet.
-          </li>
-        </ul>
-
-        <p className="mt-5 text-xs uppercase tracking-wider text-dim">
-          What goes
-        </p>
-        <ul className="mt-2 space-y-2 text-sm text-muted">
-          <li>
-            All {shareCount} {shares} in this vault are deleted.
-            {allClaimed
-              ? " Those claims are already done, so nobody loses anything they were waiting for."
-              : " Your heirs can no longer claim through GhostKey."}
-          </li>
-          <li>
-            The messages and files you left for them go with it. We keep
-            no copy.
-          </li>
-          <li>Check-ins stop. Nobody will be contacted for you again.</li>
-        </ul>
-
-        <p className="mt-5 text-sm text-[var(--text)]">
-          This cannot be undone. A claim link, once gone, cannot be
-          brought back.
-        </p>
-
-        <label className="mt-5 flex items-start gap-3 text-sm text-muted">
-          <input
-            type="checkbox"
-            checked={understood}
-            onChange={(e) => setUnderstood(e.target.checked)}
-            disabled={busy}
-            className="mt-0.5"
-          />
-          <span>I understand this cannot be undone.</span>
-        </label>
-
-        <div className="mt-6 flex flex-wrap items-center gap-3">
-          <Button variant="ghost" onClick={onCancel} disabled={busy}>
-            Keep my vault
-          </Button>
-          <Button
-            onClick={onConfirm}
-            disabled={!understood}
-            loading={busy}
-          >
-            Close vault
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /* -------------------------- Share lifecycle rules ------------------------- */
 
 /**
@@ -1941,35 +1716,6 @@ export function shareRemovable(status: string | undefined): boolean {
  *  the owner does here may take that away. */
 function claimInFlight(status: string | undefined): boolean {
   return status === "claiming" || status === "timelock_started";
-}
-
-/**
- * When to offer "Close this vault".
- *
- * Closing is kept out of the way while the plan is still doing its
- * job. It appears in exactly two places: once every heir has claimed,
- * so the vault has nothing left to do, and when a single share is
- * left, which is the only case where the owner has no other way to
- * end it (the last share has no "Remove").
- *
- * A share we couldn't fetch counts as not claimed, so `allClaimed`
- * only goes true when we actually know.
- *
- * Never while a claim is in flight. An heir holding a live claim link
- * must not have it deleted out from under them, and closing is a
- * delete with a longer explanation.
- */
-export function vaultCloseState(
-  shares: { id: string }[],
-  statusById: Record<string, string>,
-): { allClaimed: boolean; canClose: boolean } {
-  const allClaimed =
-    shares.length > 0 && shares.every((s) => statusById[s.id] === "claimed");
-  const inFlight = shares.some((s) => claimInFlight(statusById[s.id]));
-  return {
-    allClaimed,
-    canClose: !inFlight && (allClaimed || shares.length === 1),
-  };
 }
 
 /* -------------------------------- Next step ------------------------------- */

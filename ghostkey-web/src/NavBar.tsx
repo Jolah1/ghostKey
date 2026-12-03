@@ -37,6 +37,7 @@ const SIGNED_IN_ITEMS: NavItem[] = [
   { key: "challenges", label: "Goals" },
   { key: "tools",      label: "Inheritance" },
   { key: "recovery",   label: "Recovery files" },
+  { key: "settings",   label: "Settings" },
   { key: "help",       label: "Help" },
 ];
 
