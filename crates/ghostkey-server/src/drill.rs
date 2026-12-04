@@ -191,6 +191,26 @@ async fn enqueue_drill_invite(
         Some(n) => n.to_string(),
         None => "someone close to you".to_string(),
     };
+    // With an heir code, the page asks for the five words too. Say up
+    // front that those are not the code in this message: typing this
+    // one into the five-word box was the usual mix-up.
+    let has_heir_code: bool = sqlx::query_scalar::<_, i64>(
+        "SELECT heir_code_salt_b64 IS NOT NULL FROM vaults WHERE id = ?",
+    )
+    .bind(vault_id)
+    .fetch_optional(&state.db)
+    .await?
+    .unwrap_or(0)
+        == 1;
+    let five_words = if has_heir_code {
+        format!(
+            "Then the page asks for the five words {who} gave you. Those are \
+             a different code, not the one above. If you don't have them, \
+             tap \"I don't have the five words\" and we'll tell {who}.\n\n"
+        )
+    } else {
+        String::new()
+    };
     let subject = match from_name {
         Some(n) => format!("{n} asked you to try a practice run"),
         None => "A practice run of something set up for you".to_string(),
@@ -206,12 +226,13 @@ async fn enqueue_drill_invite(
              they are here to help, so the real thing is not the first \
              time you see it.\n\n\
              Go to {site} yourself (type it, or search for GhostKey), tap \
-             \"Claim an inheritance\", and enter this practice code. It's \
+             \"Claim an inheritance\", and enter the link code below. It's \
              how the real thing will work, and a practice cannot move any \
              money:\n\n\
              {code}\n\n\
              Or open this link on any phone or computer:\n\n\
              {claim_url}\n\n\
+             {five_words}\
              When you finish, they will see that the practice worked.\n\n\
              {never_ask}\
              From GhostKey\n",
@@ -323,6 +344,7 @@ pub(crate) async fn resolve_drill_claim(
             .and_then(|c| c.name);
 
     let heir_code = crate::psbt_routes::heir_code_kdf(&state.db, &vault_id).await?;
+    let owner_name = crate::scheduler::owner_name_for_heir(&state.db, &vault_id).await;
     Ok(Json(ClaimView {
         vault_id,
         label,
@@ -332,6 +354,7 @@ pub(crate) async fn resolve_drill_claim(
         next_deadline_at: crate::config::parse_rfc(&next_deadline),
         heir_channel,
         heir_display_name,
+        owner_name,
         // No safety wait in a rehearsal: the page explains the waits
         // instead of imposing them.
         claim_available_at: None,
@@ -523,7 +546,7 @@ mod http_tests {
     use axum::body::Body;
     use axum::http::{header, Request, StatusCode};
     use base64::Engine as _;
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use sqlx::sqlite::SqlitePoolOptions;
     use sqlx::SqlitePool;
     use tower::ServiceExt;
@@ -944,6 +967,146 @@ mod http_tests {
             .await
             .expect("response");
         assert_eq!(resp.status(), StatusCode::CONFLICT);
+    }
+
+    async fn invite_body(pool: &SqlitePool, vault_id: &str) -> String {
+        let (ct, nn): (String, String) = sqlx::query_as(
+            "SELECT body_ciphertext, body_nonce FROM notifications \
+              WHERE vault_id = ? AND kind = 'drill_invite'",
+        )
+        .bind(vault_id)
+        .fetch_one(pool)
+        .await
+        .expect("invite queued");
+        String::from_utf8(
+            crate::crypto::open_for_vault(
+                vault_id,
+                &crate::crypto::SealedContact {
+                    ciphertext_b64: ct,
+                    nonce_b64: nn,
+                },
+            )
+            .expect("open"),
+        )
+        .unwrap()
+    }
+
+    fn put(uri: &str, bearer: &str, body: Value) -> Request<Body> {
+        Request::builder()
+            .method("PUT")
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+            .body(Body::from(body.to_string()))
+            .expect("request")
+    }
+
+    #[tokio::test]
+    async fn the_owner_name_is_set_kept_with_the_note_and_shown_to_the_heir() {
+        let state = fresh_state().await;
+        let issued = crate::crypto::issue_owner_token();
+        insert_vault_with_heir(&state.db, "vault-name", &issued.hash_hex, "ok").await;
+        // A note left at setup must survive a name change.
+        let intro = crate::crypto::seal_for_vault(
+            "vault-name",
+            br#"{"from_name":null,"note":"For school fees."}"#,
+        )
+        .unwrap();
+        sqlx::query("UPDATE vaults SET heir_intro_ciphertext = ?, heir_intro_nonce = ? WHERE id = 'vault-name'")
+            .bind(&intro.ciphertext_b64)
+            .bind(&intro.nonce_b64)
+            .execute(&state.db)
+            .await
+            .unwrap();
+
+        let resp = routes::router(state.clone())
+            .oneshot(put(
+                "/vaults/vault-name/owner-name",
+                &issued.token,
+                json!({ "from_name": "  Mum " }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let v = body_json(resp).await;
+        assert_eq!(v["from_name"], "Mum");
+        assert_eq!(v["note"], "For school fees.");
+
+        // The practice email and page both use it.
+        let token = start_drill(&state, "vault-name", &issued.token).await;
+        let body = invite_body(&state.db, "vault-name").await;
+        assert!(body.contains("Mum set up a Bitcoin inheritance"), "{body}");
+        assert!(!body.contains("someone close to you"), "{body}");
+        let view = body_json(
+            routes::router(state.clone())
+                .oneshot(get(&format!("/claim/{token}")))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(view["owner_name"], "Mum");
+
+        // Too long, or two lines: refused. Empty: cleared, note kept.
+        for bad in ["x".repeat(41), "Mum\nDad".to_string()] {
+            let resp = routes::router(state.clone())
+                .oneshot(put(
+                    "/vaults/vault-name/owner-name",
+                    &issued.token,
+                    json!({ "from_name": bad }),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+        let v = body_json(
+            routes::router(state.clone())
+                .oneshot(put(
+                    "/vaults/vault-name/owner-name",
+                    &issued.token,
+                    json!({ "from_name": "" }),
+                ))
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(v["from_name"].is_null());
+        assert_eq!(v["note"], "For school fees.");
+    }
+
+    #[tokio::test]
+    async fn setting_the_owner_name_needs_the_owner() {
+        let state = fresh_state().await;
+        let issued = crate::crypto::issue_owner_token();
+        insert_vault_with_heir(&state.db, "vault-name-x", &issued.hash_hex, "ok").await;
+        let resp = routes::router(state)
+            .oneshot(put(
+                "/vaults/vault-name-x/owner-name",
+                "not-the-token",
+                json!({ "from_name": "Mum" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn the_practice_email_says_the_five_words_are_a_different_code() {
+        let state = fresh_state().await;
+        let issued = crate::crypto::issue_owner_token();
+        insert_vault_with_heir(&state.db, "vault-5w", &issued.hash_hex, "ok").await;
+        insert_vault_with_heir(&state.db, "vault-no5w", &issued.hash_hex, "ok").await;
+        sqlx::query("UPDATE vaults SET heir_code_salt_b64 = 'c2FsdA==' WHERE id = 'vault-5w'")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        start_drill(&state, "vault-5w", &issued.token).await;
+        start_drill(&state, "vault-no5w", &issued.token).await;
+        let with = invite_body(&state.db, "vault-5w").await;
+        assert!(with.contains("enter the link code below"), "{with}");
+        assert!(with.contains("five words"), "{with}");
+        assert!(with.contains("a different code"), "{with}");
+        let without = invite_body(&state.db, "vault-no5w").await;
+        assert!(!without.contains("five words"), "{without}");
     }
 
     #[tokio::test]

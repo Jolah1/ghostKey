@@ -2782,6 +2782,15 @@ pub(crate) async fn load_heir_intro(state: &AppState, vault_id: &str) -> Option<
     load_heir_intro_db(&state.db, vault_id).await
 }
 
+/// The owner's name as the heir knows them, trimmed; `None` when unset.
+pub(crate) async fn owner_name_for_heir(db: &sqlx::SqlitePool, vault_id: &str) -> Option<String> {
+    load_heir_intro_db(db, vault_id)
+        .await?
+        .from_name
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+}
+
 /// [`load_heir_intro`] with just the database.
 pub(crate) async fn load_heir_intro_db(db: &sqlx::SqlitePool, vault_id: &str) -> Option<HeirIntro> {
     let row: Option<(Option<String>, Option<String>)> =

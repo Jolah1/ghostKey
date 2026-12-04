@@ -78,7 +78,7 @@ async function addFaceId(page: Page) {
 
 /** An owner signed in on this phone, with `sats` in the vault. */
 async function signedIn(page: Page, sats: number) {
-  const seen = { deletes: 0 };
+  const seen = { deletes: 0, fromName: null as string | null, nameSaves: 0 };
   const salt = new Uint8Array(16).fill(6);
   const saltB64 = Buffer.from(salt).toString("base64");
   const kek = await deriveOwnerKek(PASSWORD, salt, { memKiB: 1024, iters: 1 });
@@ -116,6 +116,14 @@ async function signedIn(page: Page, sats: number) {
           network: "regtest", timelock_blocks: 4320,
         }),
       );
+    const heirView = () =>
+      json({ name: "Ada", contact: "ada@example.com", channel: "email", note: null, from_name: seen.fromName, contact_verified_at: null });
+    if (p === "/vaults/v-set/heir") return route.fulfill(heirView());
+    if (p === "/vaults/v-set/owner-name" && req.method() === "PUT") {
+      seen.nameSaves += 1;
+      seen.fromName = (req.postDataJSON() as { from_name: string }).from_name || null;
+      return route.fulfill(heirView());
+    }
     if (p === "/vaults/v-set/checkin")
       return route.fulfill(json({ vault_id: "v-set", last_checkin_at: new Date().toISOString(), next_deadline_at: FUTURE, status: "ok" }));
     return route.fulfill(json({}, 404));
@@ -190,4 +198,31 @@ test("Face ID turns on and off in Settings", async ({ page }) => {
   await page.getByTestId("faceid-off").click();
   await expect(page.getByLabel("Password")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("gk:passkeyUnlock"))).toBeNull();
+});
+
+test("your name is set in Settings, and a practice asks for it first", async ({ page }) => {
+  test.setTimeout(120_000);
+  const seen = await signedIn(page, 2_629);
+  await expect(page.getByTestId("settings-name")).toContainText("Not set");
+
+  // A practice with no name asks for it, and Skip still goes on.
+  await page.evaluate(() => {
+    location.hash = "#/practice";
+  });
+  await expect(page.getByTestId("practice-name")).toContainText("The message to Ada will say it's from you.");
+  await page.getByLabel("Your name, as your heirs know you").fill("  Mum ");
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByTestId("practice-name")).toHaveCount(0);
+  expect(seen.fromName).toBe("Mum");
+
+  // Settings shows it and can change it.
+  await page.evaluate(() => {
+    location.hash = "#/settings";
+  });
+  await expect(page.getByTestId("settings-name")).toContainText("Mum");
+  await page.getByTestId("settings-name").click();
+  await page.getByLabel("Your name, as your heirs know you").fill("Mama Ada");
+  await page.getByTestId("owner-name-save").click();
+  await expect(page.getByTestId("settings-name")).toContainText("Mama Ada");
+  expect(seen.nameSaves).toBe(2);
 });

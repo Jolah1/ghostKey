@@ -203,7 +203,7 @@ async function mockPractice(page: Page) {
         json({
           vault_id: "v-drill", label: "Savings", network: "regtest", status: "ok",
           timelock_blocks: fixture.timelock_blocks, next_deadline_at: PAST, heir_channel: "email",
-          heir_display_name: "Ada", drill: true,
+          heir_display_name: "Ada", owner_name: "Mum", drill: true,
           heir_code: { ...CODE_KDF, check_ct_b64: check.ct, check_nonce_b64: check.nonce },
         }),
       );
@@ -225,7 +225,13 @@ test("the practice run tests the heir code without unlocking anything", async ({
   const box = page.getByTestId("drill-code");
   await expect(box.getByText("Try your heir code")).toBeVisible();
   await expect(page.getByRole("button", { name: "Finish the practice" })).toBeDisabled();
+  // It asks first, by name, and says the five words aren't the message's code.
+  await expect(
+    box.getByText("Do you have the five words Mum gave you? They're not the code from your message."),
+  ).toBeVisible();
+  await expect(box.getByLabel("Your heir code")).toHaveCount(0);
   await expectNoSerious(page);
+  await box.getByRole("button", { name: "Yes, check them" }).click();
 
   // The code from their message is the usual mix-up: say so.
   await box.getByLabel("Your heir code").fill("VSYT-S3BE-T2NQ");
@@ -264,8 +270,8 @@ test("the practice run tells the owner when the heir has no code", async ({ page
   const { token, seen } = await mockPractice(page);
   await page.goto(`${base}/#/claim/${token}`);
   await page.getByRole("button", { name: "Show me how it works" }).click();
-  await page.getByRole("button", { name: "I don't have the code" }).click();
-  await expect(page.getByText("That's okay. When you finish, we'll tell the person who set this up to give it to you again.")).toBeVisible();
+  await page.getByRole("button", { name: "I don't have the five words" }).click();
+  await expect(page.getByText("That's okay. When you finish, we'll tell Mum to give them to you again.")).toBeVisible();
   await page.getByRole("button", { name: "Finish the practice" }).click();
   await expect.poll(() => seen.completed).toBe(true);
   expect(seen.completeBody).toEqual({ heir_code: "missing" });

@@ -290,6 +290,7 @@ fn router_with_legacy_recovery(state: Arc<AppState>, legacy_public_recovery: boo
             get(get_vault_heir).put(update_vault_heir),
         )
         .route("/vaults/:id/heir/choose", post(choose_heir))
+        .route("/vaults/:id/owner-name", put(put_owner_name))
         .route("/vaults/:id/savings", get(crate::savings::get_savings))
         .route(
             "/vaults/:id/savings/goal",
@@ -2383,6 +2384,9 @@ pub struct HeirProfileView {
     pub contact: Option<String>,
     pub channel: Option<String>,
     pub note: Option<String>,
+    /// The owner's name as the heir knows them ("Mum"), used in every
+    /// message to the heir. `None` means messages say "someone close to you".
+    pub from_name: Option<String>,
     /// When a provider last confirmed it delivered something to this
     /// address (#327). `None` means we have no proof, which is NOT the
     /// same as a bad address — most vaults will read `None` until their
@@ -2438,9 +2442,9 @@ async fn read_heir_profile(db: &sqlx::SqlitePool, id: &str) -> Result<HeirProfil
         }
     }
 
-    // Heir intro is a separate sealed JSON blob {from_name, note}; we
-    // surface only the note the owner left for the heir.
+    // Heir intro is a separate sealed JSON blob {from_name, note}.
     let mut note = None;
+    let mut from_name = None;
     if let (Some(ct), Some(nn)) = (intro_ct, intro_nn) {
         let bytes = open_for_vault(
             id,
@@ -2455,6 +2459,12 @@ async fn read_heir_profile(db: &sqlx::SqlitePool, id: &str) -> Result<HeirProfil
                 .and_then(|n| n.as_str())
                 .map(str::to_string)
                 .filter(|s| !s.is_empty());
+            from_name = v
+                .get("from_name")
+                .and_then(|n| n.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
         }
     }
 
@@ -2463,8 +2473,61 @@ async fn read_heir_profile(db: &sqlx::SqlitePool, id: &str) -> Result<HeirProfil
         contact,
         channel,
         note,
+        from_name,
         contact_verified_at,
     })
+}
+
+/// Body of `PUT /vaults/:id/owner-name`.
+#[derive(Debug, Deserialize)]
+pub struct OwnerNameRequest {
+    /// Empty or missing clears it.
+    pub from_name: Option<String>,
+}
+
+/// The longest name kept. Messages greet with it, so it stays short.
+const OWNER_NAME_MAX: usize = 40;
+
+/// Check and tidy an owner name: trimmed, empty means none, one line,
+/// at most [`OWNER_NAME_MAX`] characters.
+fn clean_owner_name(raw: Option<&str>) -> Result<Option<String>, ApiError> {
+    let Some(name) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if name.chars().count() > OWNER_NAME_MAX {
+        return Err(ApiError::Validation(format!(
+            "Keep your name to {OWNER_NAME_MAX} characters."
+        )));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(ApiError::Validation("Your name must be one line.".into()));
+    }
+    Ok(Some(name.to_string()))
+}
+
+/// Set the owner's name as the heir knows them. It lives in the sealed
+/// heir intro next to the note, which is kept as it is.
+async fn put_owner_name(
+    auth: OwnerAuth,
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<OwnerNameRequest>,
+) -> Result<Json<HeirProfileView>, ApiError> {
+    let id = auth.vault_id;
+    let from_name = clean_owner_name(req.from_name.as_deref())?;
+    let note = read_heir_profile(&state.db, &id).await?.note;
+    let sealed = if from_name.is_some() || note.is_some() {
+        let blob = serde_json::json!({ "from_name": from_name, "note": note }).to_string();
+        Some(seal_for_vault(&id, blob.as_bytes())?)
+    } else {
+        None
+    };
+    sqlx::query("UPDATE vaults SET heir_intro_ciphertext = ?, heir_intro_nonce = ? WHERE id = ?")
+        .bind(sealed.as_ref().map(|s| s.ciphertext_b64.clone()))
+        .bind(sealed.as_ref().map(|s| s.nonce_b64.clone()))
+        .bind(&id)
+        .execute(&state.db)
+        .await?;
+    Ok(Json(read_heir_profile(&state.db, &id).await?))
 }
 
 async fn get_vault_heir(
@@ -3776,6 +3839,9 @@ pub struct ClaimView {
     /// JSON body decrypted from the sealed contact, parsed for the
     /// heir's display name. May be empty for legacy vaults.
     pub heir_display_name: Option<String>,
+    /// The owner's name as the heir knows them ("Mum"), when the owner
+    /// gave one. The heir's own messages already carry it.
+    pub owner_name: Option<String>,
     /// When the claim-challenge window ends and the claim can be
     /// completed. `None` means no wait — either the window is
     /// disabled or it has already elapsed. While set, the claim page
@@ -3932,6 +3998,7 @@ async fn resolve_claim(
     });
 
     let heir_code = crate::psbt_routes::heir_code_kdf(&state.db, &vault_id).await?;
+    let owner_name = crate::scheduler::owner_name_for_heir(&state.db, &vault_id).await;
     Ok(Json(ClaimView {
         vault_id,
         label,
@@ -3941,6 +4008,7 @@ async fn resolve_claim(
         next_deadline_at: parse_rfc(&next_deadline),
         heir_channel,
         heir_display_name,
+        owner_name,
         claim_available_at,
         drill: false,
         heir_code,

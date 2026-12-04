@@ -171,11 +171,15 @@ export const pcm: Vocab = {
     videoLocked: "Video message dey for you. Put your heir code make you watch am.",
     videoUnlock: "Watch the message",
     drillTitle: "Try your heir code",
-    drillBody: "For the real day you go need the five words wey dem give you. Type dem here make you check say dem dey work. Nothing go open today.",
+    drillAsk: (n) =>
+      `You get the five words wey ${n ?? "the person wey set am up"} give you? Dem no be the code wey dey your message.`,
+    drillYes: "Yes, check dem",
+    drillBody: "Type the five words make you check say dem dey work. Nothing go open today.",
     drillCheck: "Check my code",
     drillOk: "Your code dey work. Keep am safe and private.",
-    drillMissing: "I no get the code",
-    drillMissingBody: "No wahala. When you finish, we go tell the person wey set this up make dem give you am again.",
+    drillMissing: "I no get the five words",
+    drillMissingBody: (n) =>
+      `No wahala. When you finish, we go tell ${n ?? "the person wey set this up"} make dem give you am again.`,
   },
   claimCommon: {
     whatIsBeingPassedOn: "Wetin dem dey pass on",
