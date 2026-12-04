@@ -62,10 +62,10 @@ const OWNER_TOKEN = "owner-token-abc123";
 const PAST = new Date(Date.now() - 5 * 86400_000).toISOString();
 const FUTURE = new Date(Date.now() + 30 * 86400_000).toISOString();
 
-test("a device that signed in by email remembers you: next time it's just the password", async ({ browser }) => {
-  test.setTimeout(120_000);
-  // Sealed exactly as setup does it, with small Argon2 settings so the
-  // test is quick (they're recorded in the blob; the maths is the same).
+/** A vault as the sign-in email hands it over, sealed exactly as setup
+ *  does it, with small Argon2 settings so the test is quick (they're
+ *  recorded in the blob; the maths is the same). */
+async function emailBundle() {
   const owner = generateParty("signet");
   const salt = new Uint8Array(16).fill(3);
   const kek = await deriveOwnerKek(PASSWORD, salt, { memKiB: 1024, iters: 1 });
@@ -91,6 +91,12 @@ test("a device that signed in by email remembers you: next time it's just the pa
       },
     ],
   };
+  return bundle;
+}
+
+test("a device that signed in by email remembers you: next time it's just the password", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const bundle = await emailBundle();
   let emailLinks = 0;
   const ctx = await browser.newContext();
   await ctx.route("**/api/**", (route) => {
@@ -133,5 +139,56 @@ test("a device that signed in by email remembers you: next time it's just the pa
   await again.getByRole("button", { name: "Unlock vault" }).click();
   await expect(again.getByTestId("savings-hero")).toBeVisible({ timeout: 60_000 });
   expect(emailLinks).toBe(0);
+  await ctx.close();
+});
+
+test("the installed app signs in with the code from the email, then the password", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const bundle = await emailBundle();
+  const tries: { owner_email_hash: string; code: string }[] = [];
+  const ctx = await browser.newContext();
+  await ctx.route("**/api/**", (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname.replace(/^\/api/, "");
+    if (p === "/health") return route.fulfill(json({ ok: true, version: "e2e", demo_mode: false, default_network: "signet", email_enabled: true }));
+    if (p === "/recovery/request") return route.fulfill(json({ accepted: true }));
+    if (p === "/recovery/exchange-code") {
+      const body = req.postDataJSON() as { owner_email_hash: string; code: string };
+      tries.push(body);
+      return body.code === "482913" ? route.fulfill(json(bundle)) : route.fulfill(json({ error: "not found" }, 404));
+    }
+    if (p === "/vaults/v-dev")
+      return route.fulfill(json({ id: "v-dev", label: "Savings", network: "signet", timelock_blocks: 12960, checkin_period_secs: 7_776_000, grace_period_secs: 604_800, status: "ok", created_at: PAST, last_checkin_at: PAST, next_deadline_at: FUTURE, claim_eligible_at: FUTURE }));
+    if (p === "/vaults/v-dev/sealed-blobs") return route.fulfill(json(bundle.vaults[0].sealed_blobs));
+    if (p === "/vaults/v-dev/checkin") return route.fulfill(json({ vault_id: "v-dev", last_checkin_at: new Date().toISOString(), next_deadline_at: FUTURE, status: "ok" }));
+    return route.fulfill(json({}, 404));
+  });
+
+  const page = await ctx.newPage();
+  await page.goto(`${base}/#/checkin`);
+  await expect(page.getByRole("heading", { level: 1, name: "Open your savings on this device" })).toBeVisible();
+  await page.getByPlaceholder("you@example.com").fill("owner@example.com");
+  await page.getByRole("button", { name: "Email me a sign-in link" }).click();
+  await expect(page.getByText("15-minute sign-in link is on its way")).toBeVisible();
+  const continueBtn = page.getByRole("button", { name: "Continue" });
+  await expect(continueBtn).toBeDisabled();
+
+  await page.getByLabel("Or enter the code from the email").fill("111 111");
+  await continueBtn.click();
+  await expect(page.getByText("That code didn't work. Check the email and try again.")).toBeVisible();
+
+  // As it reads in the email, with its space.
+  await page.getByLabel("Or enter the code from the email").fill("482 913");
+  await continueBtn.click();
+  await expect(page.getByText("Enter the password you chose at setup.")).toBeVisible();
+  await page.locator('input[type="password"]').first().fill(PASSWORD);
+  await page.getByRole("button", { name: "Unlock vault" }).click();
+  await expect(page).toHaveURL(/#\/dashboard/, { timeout: 60_000 });
+
+  expect(tries.map((t) => t.code)).toEqual(["111111", "482913"]);
+  expect(tries[1].owner_email_hash).toMatch(/^[0-9a-f]{64}$/);
+  expect(JSON.stringify(tries)).not.toContain("owner@example.com");
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("gk:vaults") ?? "{}"));
+  expect(stored["v-dev"].ownerTokenLock.validated).toBe(true);
   await ctx.close();
 });

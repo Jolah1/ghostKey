@@ -135,6 +135,13 @@ export function SignInPortal({
   const [error, setError] = useState<string | null>(null);
   const [bundles, setBundles] = useState<OwnerRecoveryBundle[]>([]);
   const [recoveredEmail, setRecoveredEmail] = useState("");
+  // The 6-digit code from the sign-in email. An app added to the home
+  // screen can't open the email's link (it opens in the browser), so the
+  // code brings the same sign-in here. The password is still needed.
+  const [code, setCode] = useState("");
+  const [codeOpened, setCodeOpened] = useState(false);
+  const viaEmail = Boolean(recoveryToken) || codeOpened;
+  const codeDigits = code.replace(/\D/g, "");
   const exchangeStarted = useRef(false);
   // Escape hatch from the local password form to the email-link flow,
   // for a different email or a different vault. The link is another way
@@ -279,6 +286,31 @@ export function SignInPortal({
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
       setPhase({ kind: "idle" });
+    }
+  }
+
+  async function enterCode() {
+    reset();
+    if (codeDigits.length !== 6) {
+      setError("The code is 6 digits.");
+      return;
+    }
+    setPhase({ kind: "exchanging" });
+    try {
+      const result = await api.exchangeOwnerRecoveryCode(hashEmailForLookup(email), codeDigits);
+      setRecoveredEmail(result.owner_email);
+      setBundles(result.vaults);
+      setCodeOpened(true);
+      setPhase({ kind: "ready" });
+    } catch (e) {
+      setError(
+        e instanceof ApiError && e.status === 404
+          ? "That code didn't work. Check the email and try again."
+          : e instanceof ApiError
+            ? e.message
+            : String(e),
+      );
+      setPhase({ kind: "sent" });
     }
   }
 
@@ -807,7 +839,7 @@ export function SignInPortal({
               ? accounts.length > 1
                 ? "Signing in is your check-in."
                 : `Signing in is your check-in. Enter the password for ${maskEmail(storedEmail)}.`
-              : recoveryToken
+              : viaEmail
               ? "Enter the password you chose at setup."
               : "We'll email you a one-time sign-in link."}
           </p>
@@ -829,13 +861,15 @@ export function SignInPortal({
             e.preventDefault();
             void (trustedUnlock
               ? unlockTrustedDevice()
-              : recoveryToken
+              : viaEmail
                 ? recover()
-                : lookUp());
+                : phase.kind === "sent"
+                  ? enterCode()
+                  : lookUp());
           }}
           className="mt-10"
         >
-          {!recoveryToken && !trustedUnlock ? (
+          {!viaEmail && !trustedUnlock ? (
             <Field label="Email">
               <input
                 type="email"
@@ -853,7 +887,7 @@ export function SignInPortal({
             </Field>
           ) : null}
 
-          {(recoveryToken || trustedUnlock) && !faceIdUnlock ? <Field label="Password">
+          {(viaEmail || trustedUnlock) && !faceIdUnlock ? <Field label="Password">
             <div className="relative">
               <input
                 type={showPassword ? "text" : "password"}
@@ -890,11 +924,31 @@ export function SignInPortal({
                 If that address belongs to a password-enabled vault, a
                 15-minute sign-in link is on its way. Check spam too.
               </InlineAlert>
+              <div className="mt-6">
+                <Field label="Or enter the code from the email" htmlFor="signin-code">
+                  <input
+                    id="signin-code"
+                    value={code}
+                    onChange={(e) => {
+                      setCode(e.target.value);
+                      reset();
+                    }}
+                    placeholder="123 456"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={9}
+                    className="input tracking-[0.2em]"
+                    data-testid="signin-code"
+                  />
+                </Field>
+              </div>
             </div>
           ) : null}
 
           {phase.kind === "exchanging" ? (
-            <p className="mt-4 text-sm text-muted">Checking your one-time link…</p>
+            <p className="mt-4 text-sm text-muted">
+              {recoveryToken ? "Checking your one-time link…" : "Checking your code…"}
+            </p>
           ) : null}
 
           {phase.kind === "unsealing" ? (
@@ -957,16 +1011,18 @@ export function SignInPortal({
                 }
                 disabled={
                   phase.kind === "looking" ||
-                  phase.kind === "sent" ||
+                  (phase.kind === "sent" && codeDigits.length !== 6) ||
                   phase.kind === "exchanging" ||
                   phase.kind === "unsealing" ||
                   phase.kind === "done" ||
-                  (Boolean(recoveryToken) && bundles.length === 0)
+                  (viaEmail && bundles.length === 0)
                 }
               >
-                {recoveryToken || trustedUnlock
+                {viaEmail || trustedUnlock
                   ? "Unlock vault"
-                  : "Email me a sign-in link"}
+                  : phase.kind === "sent"
+                    ? "Continue"
+                    : "Email me a sign-in link"}
               </Button>
             </div>
           )}

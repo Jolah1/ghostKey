@@ -378,11 +378,22 @@ summaries and sealed owner blobs are returned only after atomically
 redeeming a 15-minute, single-use link sent to the encrypted owner
 email.
 
+The same email carries a 6-digit code for the app added to the home
+screen, which can't open the link. `POST /recovery/exchange-code` takes
+the email hash and the code. The code is stored only as a hash bound to
+its link's token hash. Each check spends a try first, atomically, and five
+tries spend the code. Using the code or the link spends both, and every
+miss is the same 404. A guess succeeds at most 5 in 10^6 times per email
+sent, the sends are held to one per 10 minutes per address, and the
+route is behind the same per-IP limiter. What it returns is
+password-sealed, as with the link.
+
 - Lives at:
   [`crates/ghostkey-server/src/auth.rs`](../crates/ghostkey-server/src/auth.rs)
   → `AdminAuth`,
   [`crates/ghostkey-server/src/routes.rs`](../crates/ghostkey-server/src/routes.rs)
-  → `request_owner_recovery` and `exchange_owner_recovery`.
+  → `request_owner_recovery`, `exchange_owner_recovery` and
+  `exchange_owner_recovery_code`.
 
 ### D7. Att-1 / Att-4 cannot brute-force a 256-bit token at network speed
 Owner tokens, one-tap tokens, and claim tokens are 32 random bytes;
