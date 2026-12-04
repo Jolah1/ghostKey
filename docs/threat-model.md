@@ -473,9 +473,13 @@ Deleting a vault (closing it in Settings, or removing an heir's share)
 deletes the server's copy of the owner's locked key. The server first
 scans the vault on the chain and refuses if it holds anything,
 confirmed or on the way, if the scan fails, or if a move to the new
-format hasn't gone out yet. Source:
+format hasn't gone out yet. An empty vault can be deleted whatever its
+claim state, since there is nothing left for an heir to claim. One that
+still holds money while an heir's claim is underway stays, with a
+message saying so, so the heir's link keeps working. Source:
 [`psbt_routes.rs`](../crates/ghostkey-server/src/psbt_routes.rs) →
-`ensure_vault_empty`; [`SettingsPage.tsx`](../ghostkey-web/src/SettingsPage.tsx).
+`ensure_vault_empty`; [`routes.rs`](../crates/ghostkey-server/src/routes.rs) →
+`may_remove`; [`SettingsPage.tsx`](../ghostkey-web/src/SettingsPage.tsx).
 
 ---
 

@@ -482,6 +482,15 @@ test("a vault the server still calls unfunded doesn't ask for money it already h
 
 test("an empty vault asks for the first sats, in plain words", async ({ page }) => {
   await mockVault(page, { overdue: false, balance: 0, status: "unfunded" });
+  // Never funded: no deposits yet. (One that had money and was emptied
+  // says "Your vault is empty" instead; see empty-vault.spec.ts.)
+  await page.route("**/api/vaults/*/savings", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ...view(), deposit_count: 0, deposits: [] }),
+    }),
+  );
   await page.goto(`${base}/#/dashboard`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Add your first sats");
   await expect(page.getByText(/share to start/)).toHaveCount(0);

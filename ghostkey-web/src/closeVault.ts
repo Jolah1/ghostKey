@@ -7,7 +7,10 @@
  * The server checks this on the chain too (`ensure_vault_empty`); this
  * is the same rule up front, so the page can say why before anyone taps.
  *
- * - `claim`: an heir's claim is underway. Their link must not vanish.
+ * An empty vault can always close, whatever its claim state: there is
+ * nothing left for an heir to claim.
+ *
+ * - `claim`: a share mid-claim still holds money. The heir's link stays.
  * - `money`: a share still holds sats, confirmed or on the way.
  * - `unknown`: a balance couldn't be read, so we don't guess "empty".
  */
@@ -24,8 +27,9 @@ export function claimInFlight(status: string | undefined): boolean {
 }
 
 export function closeBlock(shares: ShareState[]): CloseBlock {
-  if (shares.some((s) => claimInFlight(s.status))) return "claim";
-  if (shares.some((s) => (s.totalSat ?? 0) > 0)) return "money";
+  const funded = shares.filter((s) => (s.totalSat ?? 0) > 0);
+  if (funded.some((s) => claimInFlight(s.status))) return "claim";
+  if (funded.length > 0) return "money";
   if (shares.some((s) => s.totalSat === null)) return "unknown";
   return null;
 }
@@ -33,4 +37,25 @@ export function closeBlock(shares: ShareState[]): CloseBlock {
 /** Every sat still in the vault, across its shares. */
 export function sharesTotal(shares: ShareState[]): number {
   return shares.reduce((n, s) => n + (s.totalSat ?? 0), 0);
+}
+
+/* Home's "Close vault" button opens Settings straight on this step. */
+const OPEN_CLOSE_KEY = "gk:openCloseVault";
+
+export function openCloseNext(): void {
+  try {
+    sessionStorage.setItem(OPEN_CLOSE_KEY, "1");
+  } catch {
+    /* Settings just opens on its list */
+  }
+}
+
+export function takeOpenClose(): boolean {
+  try {
+    const on = sessionStorage.getItem(OPEN_CLOSE_KEY) === "1";
+    sessionStorage.removeItem(OPEN_CLOSE_KEY);
+    return on;
+  } catch {
+    return false;
+  }
 }
