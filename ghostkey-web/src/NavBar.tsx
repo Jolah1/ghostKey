@@ -5,7 +5,7 @@
  * Mobile collapses to wordmark + CTA + hamburger; the sheet slides
  * under the bar with the same links.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Brand } from "./Brand";
 import type { Route } from "./App";
 import { useTheme } from "./theme";
@@ -31,6 +31,9 @@ const SIGNED_OUT_ITEMS: NavItem[] = [
 ];
 
 // Inherit is for heirs, not savers: it stays in the website footer.
+// On a computer the first four sit in the bar and the rest go under
+// "More", so the bar never wraps. The phone menu lists them all.
+const PRIMARY_COUNT = 4;
 const SIGNED_IN_ITEMS: NavItem[] = [
   { key: "dashboard",  label: "Dashboard" },
   { key: "activity",   label: "Activity" },
@@ -54,6 +57,8 @@ export function NavBar({ route, onNavigate, signedIn, canAddMoney = false }: Pro
   const { theme, toggle } = useTheme();
   const familyDot = useFamilyAttention() && signedIn;
   const items = signedIn ? SIGNED_IN_ITEMS : SIGNED_OUT_ITEMS;
+  const barItems = signedIn ? items.slice(0, PRIMARY_COUNT) : items;
+  const moreItems = signedIn ? items.slice(PRIMARY_COUNT) : [];
 
   useEffect(() => { setOpen(false); }, [route]);
 
@@ -68,13 +73,15 @@ export function NavBar({ route, onNavigate, signedIn, canAddMoney = false }: Pro
       }}
     >
       <div className="mx-auto flex h-[60px] max-w-6xl items-center justify-between gap-4 px-5 md:px-8">
-        <Brand size="md" onClick={() => onNavigate("landing")} />
+        <div className="shrink-0">
+          <Brand size="md" onClick={() => onNavigate("landing")} />
+        </div>
 
         <nav
-          className="hidden h-full items-center gap-7 md:flex"
+          className="hidden h-full items-center gap-7 lg:flex"
           aria-label="Primary"
         >
-          {items.map((item) => (
+          {barItems.map((item) => (
             <button
               key={item.key}
               type="button"
@@ -87,9 +94,13 @@ export function NavBar({ route, onNavigate, signedIn, canAddMoney = false }: Pro
               {item.key === "tools" && familyDot ? <AttentionDot /> : null}
             </button>
           ))}
-          <button type="button" onClick={openAssist} className="nav-link h-full">
-            Ask GhostKey AI
-          </button>
+          {signedIn ? (
+            <MoreMenu items={moreItems} route={route} onNavigate={onNavigate} />
+          ) : (
+            <button type="button" onClick={openAssist} className="nav-link h-full">
+              Ask GhostKey AI
+            </button>
+          )}
         </nav>
 
         <div className="flex items-center gap-2">
@@ -99,7 +110,7 @@ export function NavBar({ route, onNavigate, signedIn, canAddMoney = false }: Pro
             <button
               type="button"
               onClick={() => onNavigate("setup")}
-              className="btn btn-primary hidden md:inline-flex"
+              className="btn btn-primary hidden lg:inline-flex"
             >
               Start saving
             </button>
@@ -112,10 +123,10 @@ export function NavBar({ route, onNavigate, signedIn, canAddMoney = false }: Pro
                 onNavigate("add-money");
               }}
               aria-label="Add money"
-              className="btn btn-primary h-9 px-3 text-sm md:px-4"
+              className="btn btn-primary h-9 shrink-0 whitespace-nowrap px-3 text-sm lg:px-4"
             >
               <span aria-hidden="true" className="text-base leading-none">+</span>
-              <span className="hidden md:inline">Add money</span>
+              <span className="hidden lg:inline">Add money</span>
             </button>
           )}
           <button
@@ -124,7 +135,7 @@ export function NavBar({ route, onNavigate, signedIn, canAddMoney = false }: Pro
             aria-expanded={open}
             aria-controls="mobile-menu"
             aria-label={open ? "Close menu" : "Open menu"}
-            className="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--text)] md:hidden"
+            className="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--text)] lg:hidden"
             style={{ border: "1px solid var(--border-hi)" }}
           >
             {open ? <CloseIcon /> : <MenuIcon />}
@@ -139,7 +150,7 @@ export function NavBar({ route, onNavigate, signedIn, canAddMoney = false }: Pro
       </div>
 
       {open && (
-        <div id="mobile-menu" className="border-t border-app md:hidden">
+        <div id="mobile-menu" className="border-t border-app lg:hidden">
           <nav className="mx-auto flex max-w-6xl flex-col gap-1 px-5 py-3">
             {items.map((item) => (
               <button
@@ -174,6 +185,88 @@ export function NavBar({ route, onNavigate, signedIn, canAddMoney = false }: Pro
       )}
 
     </header>
+  );
+}
+
+/** "More" in the computer menu: the pages that don't need a place in the bar. */
+function MoreMenu({
+  items,
+  route,
+  onNavigate,
+}: {
+  items: NavItem[];
+  route: Route;
+  onNavigate: (r: Route) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => setOpen(false), [route]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  const inside = items.some((i) => i.key === route);
+  return (
+    <div ref={box} className="relative flex h-full items-center">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        data-active={inside || undefined}
+        className="nav-link inline-flex h-full items-center gap-1"
+      >
+        More
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M6 9l6 6 6-6" />
+        </svg>
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          className="absolute right-0 top-full z-40 mt-1 min-w-[200px] rounded-xl border border-app p-1.5 shadow-lg"
+          style={{ backgroundColor: "var(--bg)" }}
+        >
+          {items.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onNavigate(item.key);
+              }}
+              data-active={item.key === route || undefined}
+              className="nav-link mobile"
+            >
+              {item.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              openAssist();
+            }}
+            className="nav-link mobile"
+          >
+            Ask GhostKey AI
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

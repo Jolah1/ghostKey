@@ -174,3 +174,37 @@ test("where the browser offers to install, the prompt has an Install button", as
   expect(await page.evaluate(() => (window as unknown as { prompted?: boolean }).prompted)).toBe(true);
   await expect(ask).toHaveCount(0);
 });
+
+test.describe("on a computer", () => {
+  // The width of the owner's screenshot where the bar wrapped.
+  test.use({ viewport: { width: 1213, height: 800 } });
+
+  test("the menu bar fits on one line, with the rest under More", async ({ page }) => {
+    await mock(page, true);
+    await page.goto(`${base}/#/dashboard`);
+    await expect(page.getByTestId("savings-balance")).toBeVisible();
+    const bar = page.getByRole("navigation", { name: "Primary" });
+    for (const item of ["Dashboard", "Activity", "Goals", "Inheritance"]) {
+      const b = bar.getByRole("button", { name: item, exact: true });
+      await expect(b).toBeVisible();
+      // One line: no label wraps onto a second row.
+      expect((await b.boundingBox())!.height).toBeLessThanOrEqual(60);
+    }
+    for (const item of ["Recovery files", "Settings", "Help", "Ask GhostKey AI"]) {
+      await expect(bar.getByRole("button", { name: item, exact: true })).toHaveCount(0);
+    }
+    // Nothing runs into the logo.
+    const logoRight = (await page.locator("header").getByRole("link", { name: /home$/ }).boundingBox())!;
+    const first = (await bar.getByRole("button", { name: "Dashboard", exact: true }).boundingBox())!;
+    expect(logoRight.x + logoRight.width).toBeLessThan(first.x);
+
+    await bar.getByRole("button", { name: "More" }).click();
+    const menu = page.getByRole("menu");
+    for (const item of ["Recovery files", "Settings", "Help", "Ask GhostKey AI"]) {
+      await expect(menu.getByRole("menuitem", { name: item, exact: true })).toBeVisible();
+    }
+    await menu.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    await expect(page).toHaveURL(/#\/settings$/);
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
+});
