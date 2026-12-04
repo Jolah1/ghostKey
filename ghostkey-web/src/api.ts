@@ -330,6 +330,9 @@ export interface VaultBalanceView {
   confirmed_sat: number;
   unconfirmed_sat: number;
   total_sat: number;
+  /** Of `unconfirmed_sat`, a deposit from someone else still confirming
+   *  (the rest is change from a send). Missing on older servers. */
+  incoming_sat?: number;
 }
 
 /** Response from `GET /vaults/:id/balance/last`: the balance the last
