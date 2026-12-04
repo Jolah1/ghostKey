@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Route } from "./App";
 import { ApiError, api } from "./api";
-import { closeBlock, sharesTotal, type CloseBlock, type ShareState } from "./closeVault";
+import { closeBlock, sharesTotal, takeOpenClose, type CloseBlock, type ShareState } from "./closeVault";
 import { kekCacheKey, disablePasskey, enablePasskey, passkeyFor, passkeySupported } from "./crypto/passkey";
 import { b64decode, deriveOwnerKek, hashEmailForLookup, openWithKey } from "./crypto/sealing";
 import { PageShell } from "./PageShell";
@@ -57,7 +57,7 @@ function Row({ label, value, onClick, testId }: { label: string; value?: string;
 
 export function SettingsPage({ onNavigate }: { onNavigate: (r: Route) => void }) {
   const { activeId, meta, loading } = useActiveVault();
-  const [step, setStep] = useState<Step>("list");
+  const [step, setStep] = useState<Step>(() => (takeOpenClose() ? "close" : "list"));
   const emailHash = meta ? hashEmailForLookup(meta.owner.address) : null;
   const [faceIdOn, setFaceIdOn] = useState(() => Boolean(passkeyFor(emailHash)));
   useEffect(() => setFaceIdOn(Boolean(passkeyFor(emailHash))), [emailHash]);
@@ -411,7 +411,7 @@ function CloseVault({
   if (block === "claim") {
     return (
       <p className="m-0 text-base text-[var(--text-body)]" data-testid="close-blocked">
-        An heir's claim is underway, so this vault can't be closed. Check in to stop it.
+        An heir's claim is underway and your vault still holds {formatAmount(sharesTotal(states), unit)}, so it can't be closed. Check in to stop the claim.
       </p>
     );
   }

@@ -50,6 +50,7 @@ import {
   getVaultsByGroup,
   removeVaultMeta,
   setActiveVaultId,
+  takeJustSignedIn,
   type VaultMeta,
 } from "./vaultStore";
 import { AddHeirPortal } from "./AddHeirPortal";
@@ -64,6 +65,7 @@ import { UnitToggle } from "./UnitToggle";
 import { checkInVaults } from "./checkin";
 import { heirContactDue } from "./heirContact";
 import { useToolDoneState } from "./toolStatus";
+import { openCloseNext } from "./closeVault";
 import type { Route } from "./App";
 
 interface Props {
@@ -149,6 +151,9 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
   }, [activeId, ownerToken]);
 
   const now = useTicker(1000);
+  // Read once: whether sign-in just picked this share (see refresh).
+  const [justSignedIn] = useState(takeJustSignedIn);
+  const landing = useRef(justSignedIn);
 
   const refresh = useCallback(async () => {
     if (!activeId) return;
@@ -177,6 +182,18 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
         if (p.status) statuses[p.id] = p.status;
       }
       setShareStatus(statuses);
+      // Just signed in and landed on a share an heir already claimed:
+      // open one that's still in use instead. Landing on a claimed share
+      // reads as "my heir took my bitcoin".
+      if (landing.current) {
+        landing.current = false;
+        const live = groupVaults.find((g) => statuses[g.id] && statuses[g.id] !== "claimed");
+        if (v.status === "claimed" && live) {
+          setActiveVaultId(live.id);
+          window.location.reload();
+          return;
+        }
+      }
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         setError(
@@ -364,6 +381,13 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
   // asking someone with money in to "add your first sats" is wrong.
   const isUnfunded =
     statusUnfunded && !heirPending && !((balanceState.balance?.total_sat ?? 0) > 0);
+  // Emptied by the owner's own send, or an heir's claim that took it all:
+  // say so, and offer to close it, instead of "claimed" or "claiming".
+  const isDrained =
+    balanceState.balance?.total_sat === 0 &&
+    (isClosed ||
+      isClaiming ||
+      (statusUnfunded && !heirPending && (savings?.deposit_count ?? 0) > 0));
   const isPastDeadline =
     vault != null &&
     !statusUnfunded &&
@@ -539,6 +563,7 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
           isClaiming={isClaiming}
           isClosed={isClosed}
           isUnfunded={isUnfunded}
+          isDrained={isDrained}
           isPastDeadline={isPastDeadline}
           multiHeir={groupVaults.length > 1}
           savings={savings}
@@ -562,6 +587,15 @@ export function Dashboard({ onNavigate, view = "home" }: Props) {
             {!vault && !error ? (
               <div className="mb-5">
                 <VaultLoadingCard />
+              </div>
+            ) : isDrained ? (
+              <div className="mb-5">
+                <EmptyVaultCard
+                  onClose={() => {
+                    openCloseNext();
+                    onNavigate("settings");
+                  }}
+                />
               </div>
             ) : isClosed ? (
               <div className="mb-5">
@@ -868,6 +902,17 @@ export function useVaultBalance(vaultId: string | null): VaultBalanceState {
     if (!hidden) void load();
   }, [load, hidden]);
 
+  // Coming back to the tab: the money may have moved meanwhile (a send
+  // from the phone while this page sat open), so look again.
+  useEffect(() => {
+    if (hidden) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [load, hidden]);
+
   const toggleHidden = useCallback(() => {
     setHidden((h) => {
       const next = !h;
@@ -1038,6 +1083,7 @@ function Greeting({
   isClaiming,
   isClosed,
   isUnfunded,
+  isDrained,
   isPastDeadline,
   multiHeir,
   savings,
@@ -1049,6 +1095,7 @@ function Greeting({
   isClaiming: boolean;
   isClosed: boolean;
   isUnfunded: boolean;
+  isDrained: boolean;
   isPastDeadline: boolean;
   multiHeir: boolean;
   savings: SavingsView | null;
@@ -1066,7 +1113,10 @@ function Greeting({
   let headline: string;
   let sub: string;
   let everyday = false;
-  if (isUnfunded) {
+  if (isDrained) {
+    headline = "Your vault is empty";
+    sub = "Add money to keep saving, or close it.";
+  } else if (isUnfunded) {
     // Money lives in a share, not in the vault as a whole, so name the
     // heir whose share is waiting on it. With several heirs this is
     // the difference between "which one?" and an obvious next step.
@@ -1131,6 +1181,25 @@ function Greeting({
       <h1 className="font-serif text-3xl md:text-4xl">{headline}</h1>
       {sub ? <p className="mt-1 text-sm text-muted">{sub}</p> : null}
     </div>
+  );
+}
+
+/* -------------------------- Empty vault card ------------------------------ */
+
+/** The vault holds nothing now (the owner sent it all, or a claim took
+ *  it). Closing it lets the same email start a new one. */
+function EmptyVaultCard({ onClose }: { onClose: () => void }) {
+  return (
+    <section className="card-flat p-5 text-center md:p-8" data-testid="vault-empty">
+      <p className="m-0 text-base text-[var(--text-body)]">Nothing is left in this vault.</p>
+      <button
+        type="button"
+        onClick={onClose}
+        className="mt-4 text-sm font-semibold text-[var(--accent-text)] underline underline-offset-2"
+      >
+        Close vault
+      </button>
+    </section>
   );
 }
 

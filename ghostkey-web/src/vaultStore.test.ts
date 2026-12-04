@@ -450,6 +450,22 @@ describe("two accounts on one phone", () => {
     expect(getKnownAccounts()[1].vaultId).toBe("first-main");
   });
 
+  it("each account opens the share it was last on, not its oldest", () => {
+    twoAccounts();
+    saveVaultMeta({
+      id: "first-later",
+      label: "Savings",
+      owner: { address: "first@example.com" },
+      heir: { name: "", email: "", address: "" },
+      createdAt: "2026-08-04T00:00:00Z",
+      ownerToken: "first-later-token",
+    });
+    saveVaultCredentialLock("first-later", lock("first@example.com"));
+    setActiveVaultId("first-later");
+    setActiveVaultId("second-main");
+    expect(knownAccountFor("first@example.com")?.vaultId).toBe("first-later");
+  });
+
   it("switching signs every account out on this phone", () => {
     twoAccounts();
     expect(lockAllCredentials()).toBe(true);

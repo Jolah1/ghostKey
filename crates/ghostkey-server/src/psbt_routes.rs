@@ -1019,6 +1019,20 @@ async fn finish_owner_send(
     {
         tracing::warn!(vault_id = %id, error = ?e, "could not mark vault for rescan");
     }
+    // The balance the app shows is reused for a minute after each read,
+    // and the read just before this send predates it. Save what's left
+    // now, so Home shows it at once. The change hasn't confirmed yet; the
+    // next scan sorts confirmed from pending.
+    save_last_balance(
+        &state.db,
+        id,
+        ScanBalance {
+            confirmed_sat: 0,
+            unconfirmed_sat: remaining_sat,
+        },
+        Utc::now(),
+    )
+    .await;
     record_event(
         &state.db,
         id,
@@ -5081,6 +5095,43 @@ mod tests {
         )
         .await;
         assert_eq!(received_email_count(&pool, "vault-quiet").await, 0);
+    }
+
+    // ---- After a send ------------------------------------------------
+
+    #[tokio::test]
+    async fn a_send_saves_what_is_left_so_home_shows_it_at_once() {
+        let pool = memory_db().await;
+        seed_vault(&pool, "vault-sent").await;
+        // The balance read just before the send: still "fresh" for a minute.
+        save_last_balance(
+            &pool,
+            "vault-sent",
+            ScanBalance {
+                confirmed_sat: 2_073,
+                unconfirmed_sat: 0,
+            },
+            Utc::now(),
+        )
+        .await;
+        let state = AppState { db: pool.clone() };
+        finish_owner_send(
+            &state,
+            "vault-sent",
+            Network::Regtest,
+            SentTx {
+                txid: "ab".repeat(32).parse().unwrap(),
+                destination: "bcrt1qexample".into(),
+                total_in: 2_073,
+                sent_sat: 1_800,
+                fee_sat: 273,
+                remaining_sat: 0,
+            },
+        )
+        .await
+        .unwrap();
+        let last = last_balance(&pool, "vault-sent").await.unwrap().unwrap();
+        assert_eq!(last.total_sat, 0);
     }
 
     // ---- Deleting a vault needs it empty -----------------------------

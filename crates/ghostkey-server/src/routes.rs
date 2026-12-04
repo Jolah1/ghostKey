@@ -2977,22 +2977,31 @@ async fn get_vault(
 /// which the server never held. Returns 204 on success; 404 if the
 /// vault has already been removed.
 ///
-/// Heir protection: once the owner's time is up and the heir's claim is
-/// live, removal is *locked*. The owner can remove a heir while they're
-/// still checking in (`ok`) or in the grace window (`alarmed`, where a
-/// check-in still cancels everything), and while a panic freeze is in
-/// effect (`frozen` — the owner is demonstrably present). But once the
-/// claim link has been issued (`timelock_started`) or the heir has
-/// begun/finished claiming, the inheritance must be honoured — we
-/// refuse with 409 so no one with owner access can yank it away after
-/// the owner stopped checking in.
-/// Whether a vault's claim has progressed far enough that the owner can
-/// no longer remove the heir. Once the claim link is issued
-/// (`timelock_started`) or the heir is mid/post-claim, the inheritance
-/// must be honoured. `ok`, `alarmed`, and `frozen` are all owner-
-/// controllable states where removal stays allowed. See `delete_vault`.
-fn claim_is_live(status: &str) -> bool {
-    matches!(status, "timelock_started" | "claiming" | "claimed")
+/// An heir's claim has started but not finished: the claim link is out
+/// (`timelock_started`) or the heir is claiming (`claiming`). Heir
+/// protection: while the vault still holds bitcoin, removal is locked
+/// in these states, so no one with owner access can yank the money away
+/// after the owner stopped checking in. An empty vault can always be
+/// removed (there is nothing left to claim), and so can a finished
+/// claim (`claimed`). See `delete_vault`.
+fn claim_in_progress(status: &str) -> bool {
+    matches!(status, "timelock_started" | "claiming")
+}
+
+/// The decision behind `delete_vault`, given its status and whether the
+/// chain shows it empty (`ensure_vault_empty`).
+fn may_remove(status: &str, empty: Result<(), ApiError>) -> Result<(), ApiError> {
+    match empty {
+        Ok(()) => Ok(()),
+        Err(_) if claim_in_progress(status) => Err(ApiError::Conflict(
+            "this heir's claim is underway and the vault still holds \
+             bitcoin, so it can't be removed. To stop the claim, check \
+             in. That cancels it while you're still within the waiting \
+             window."
+                .into(),
+        )),
+        Err(e) => Err(e),
+    }
 }
 
 /// Whether the heir has finished claiming, which makes a check-in
@@ -3032,17 +3041,15 @@ async fn delete_vault(
     let Some((status,)) = status else {
         return Err(ApiError::NotFound);
     };
-    if claim_is_live(&status) {
-        return Err(ApiError::Conflict(
-            "this heir's claim is already underway and can no longer be \
-             removed. To stop it, check in. That cancels the claim while \
-             you're still within the waiting window."
-                .into(),
-        ));
-    }
     // Deleting the row forgets the locked owner key, so the vault must
-    // be empty first. Covers "Close this vault" and removing an heir.
-    crate::psbt_routes::ensure_vault_empty(&state.db, &id).await?;
+    // be empty first, checked on the chain. Covers "Close this vault" and
+    // removing an heir. An empty vault can go whatever its claim state:
+    // there is nothing left for an heir to claim. One that still holds
+    // money mid-claim stays, so the heir's link keeps working.
+    may_remove(
+        &status,
+        crate::psbt_routes::ensure_vault_empty(&state.db, &id).await,
+    )?;
 
     let res = sqlx::query("DELETE FROM vaults WHERE id = ?")
         .bind(&id)
@@ -4948,14 +4955,54 @@ mod tests {
     }
 
     #[test]
-    fn claim_is_live_locks_removal_once_claim_starts() {
-        // Owner-controllable states: heir removal stays allowed.
-        for s in ["ok", "alarmed", "frozen"] {
-            assert!(!claim_is_live(s), "{s} should allow removal");
+    fn an_empty_vault_can_be_removed_whatever_its_claim_state() {
+        for s in [
+            "ok",
+            "unfunded",
+            "alarmed",
+            "frozen",
+            "timelock_started",
+            "claiming",
+            "claimed",
+        ] {
+            assert!(
+                may_remove(s, Ok(())).is_ok(),
+                "{s}: empty should be removable"
+            );
         }
-        // Claim underway or done: removal is locked (heir protection).
-        for s in ["timelock_started", "claiming", "claimed"] {
-            assert!(claim_is_live(s), "{s} should lock removal");
+    }
+
+    #[test]
+    fn a_vault_with_money_stays_and_says_why() {
+        let funded = || {
+            Err(ApiError::Conflict(
+                "This still holds 5 sats. Send them to another wallet first.".into(),
+            ))
+        };
+        for s in ["timelock_started", "claiming"] {
+            let Err(ApiError::Conflict(m)) = may_remove(s, funded()) else {
+                panic!("{s} should refuse")
+            };
+            assert!(m.contains("claim is underway"), "{s}: {m}");
+        }
+        for s in ["ok", "claimed"] {
+            let Err(ApiError::Conflict(m)) = may_remove(s, funded()) else {
+                panic!("{s} should refuse")
+            };
+            assert!(m.contains("still holds 5 sats"), "{s}: {m}");
+        }
+    }
+
+    #[test]
+    fn a_claim_in_progress_is_only_the_unfinished_states() {
+        // Owner-controllable states, and a finished claim: nothing for
+        // the heir to lose, so removal only needs the vault to be empty.
+        for s in ["ok", "alarmed", "frozen", "unfunded", "claimed"] {
+            assert!(!claim_in_progress(s), "{s} is not a claim in progress");
+        }
+        // Mid-claim: removal also needs the vault to be empty.
+        for s in ["timelock_started", "claiming"] {
+            assert!(claim_in_progress(s), "{s} is a claim in progress");
         }
     }
 

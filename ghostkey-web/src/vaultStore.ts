@@ -298,6 +298,59 @@ export function setActiveVaultId(id: string | null) {
     if (id) localStorage.setItem(ACTIVE_KEY, id);
     else    localStorage.removeItem(ACTIVE_KEY);
   } catch { /* ignore */ }
+  if (id) rememberForAccount(id);
+}
+
+/* Each account's last opened vault, so picking an account at sign-in
+ * opens the share the owner was on, not its oldest one. */
+const ACCOUNT_LAST_KEY = "gk:accountLastVault";
+
+function accountKey(address: string): string {
+  return address.trim().toLowerCase();
+}
+
+function readAccountLast(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_LAST_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberForAccount(id: string): void {
+  const meta = readAll()[id];
+  if (!meta || meta.locked) return;
+  try {
+    const map = readAccountLast();
+    map[accountKey(meta.owner.address)] = id;
+    localStorage.setItem(ACCOUNT_LAST_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Set by sign-in, read once by Home: the share it opened was a guess
+ *  (the account's last or oldest), so Home may move off a claimed one. */
+const LANDING_KEY = "gk:justSignedIn";
+
+export function markJustSignedIn(): void {
+  try {
+    sessionStorage.setItem(LANDING_KEY, "1");
+  } catch {
+    /* ignore */
+  }
+}
+
+export function takeJustSignedIn(): boolean {
+  try {
+    const on = sessionStorage.getItem(LANDING_KEY) === "1";
+    sessionStorage.removeItem(LANDING_KEY);
+    return on;
+  } catch {
+    return false;
+  }
 }
 
 export function getActiveVaultId(): string | null {
@@ -414,6 +467,7 @@ function sameEmail(a: string, b: string): boolean {
  */
 export function getKnownAccounts(): KnownAccount[] {
   const active = getTrustedVaultId();
+  const last = readAccountLast();
   const out: KnownAccount[] = [];
   const metas = getAllVaultMetas().filter((m) => canLocalUnlock(m.id));
   // The active vault first, then main savings before locked goals.
@@ -424,7 +478,12 @@ export function getKnownAccounts(): KnownAccount[] {
     const email = m.owner.address.trim();
     if (!/^.+@.+\..+$/.test(email)) continue;
     if (out.some((a) => sameEmail(a.email, email))) continue;
-    out.push({ email, vaultId: m.id });
+    // The share this account was last on, if it's still here; else its
+    // first (main savings before locked goals).
+    const remembered = m.id === active ? null : last[accountKey(email)];
+    const vaultId =
+      remembered && remembered !== m.id && metas.some((x) => x.id === remembered) ? remembered : m.id;
+    out.push({ email, vaultId });
   }
   return out;
 }

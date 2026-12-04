@@ -67,6 +67,7 @@ import {
   getTrustedVaultId,
   getVaultMeta,
   knownAccountFor,
+  markJustSignedIn,
   getVaultOwnerToken,
   saveVaultMeta,
   saveVaultCredentialLock,
@@ -459,6 +460,7 @@ export function SignInPortal({
       }
       // Open the account that was picked, not whichever was used last.
       setActiveVaultId(localVaultId);
+      markJustSignedIn();
       // Signing in, with the password or Face ID, counts as a check-in.
       void checkInAfterSignIn();
       if (offerKeks.current) {
@@ -581,6 +583,7 @@ export function SignInPortal({
         },
       });
       setActiveVaultId(v.id);
+      markJustSignedIn();
       setPhase({ kind: "done" });
       // Signing in with your password counts as a check-in.
       void checkInAfterSignIn();
@@ -726,6 +729,7 @@ export function SignInPortal({
       return;
     }
     setActiveVaultId(firstLiveId ?? firstId);
+    markJustSignedIn();
     setPhase({ kind: "done" });
     // Signing in with your password counts as a check-in.
     void checkInAfterSignIn();
