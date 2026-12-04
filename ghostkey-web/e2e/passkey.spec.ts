@@ -314,10 +314,8 @@ async function faceIdOn(page: Page) {
   await turnOn(page);
 }
 
-test("Face ID: a cancel shows Sign in to try again, not the password", async ({ page }) => {
-  test.setTimeout(120_000);
-  await addFaceId(page);
-  // The person cancels the first Face ID prompt after the app reopens.
+/** The first Face ID prompt after the app reopens gets cancelled. */
+async function cancelFirstFaceId(page: Page) {
   await page.addInitScript(() => {
     if (localStorage.getItem("e2e:cancelNextFaceId") !== "1") return;
     localStorage.removeItem("e2e:cancelNextFaceId");
@@ -331,21 +329,95 @@ test("Face ID: a cancel shows Sign in to try again, not the password", async ({ 
       return get(o);
     };
   });
-  await lockedDevice(page);
-  await faceIdOn(page);
+}
 
-  // Reopen in one load, so the cancel lands on the sign-in page.
+/** Reopen in one load, so the cancel lands on the sign-in page. */
+async function reopenAndCancel(page: Page) {
   await page.evaluate(() => {
     sessionStorage.clear();
     localStorage.setItem("e2e:cancelNextFaceId", "1");
   });
   await page.reload();
   await expect(page.getByText("Face ID didn't go through. Try again.")).toBeVisible({ timeout: 30_000 });
+}
+
+test("Face ID: a cancel shows Sign in to try again, with the password one tap away", async ({ page }) => {
+  test.setTimeout(120_000);
+  await addFaceId(page);
+  await cancelFirstFaceId(page);
+  await lockedDevice(page);
+  await faceIdOn(page);
+
+  await reopenAndCancel(page);
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
-  await expect(page.getByText("Use password instead")).toHaveCount(0);
+  await expect(page.getByTestId("use-password")).toBeVisible();
 
   await page.locator("#main").getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByTestId("savings-hero")).toBeVisible({ timeout: 60_000 });
+});
+
+test("Face ID: after it fails, the password works and Face ID is set up again", async ({ page }) => {
+  test.setTimeout(150_000);
+  await addFaceId(page);
+  await cancelFirstFaceId(page);
+  await lockedDevice(page);
+  await faceIdOn(page);
+  const before = await page.evaluate(() => localStorage.getItem("gk:passkeyUnlock") ?? "");
+
+  await reopenAndCancel(page);
+  await page.getByTestId("use-password").click();
+  await expect(page.getByText("Face ID didn't go through")).toHaveCount(0);
+  await page.locator('input[type="password"]').first().fill(PASSWORD);
+  await page.getByRole("button", { name: "Unlock vault" }).click();
+  await expect(page.getByRole("heading", { name: "Set up Face ID again?" })).toBeVisible({ timeout: 60_000 });
+  await turnOn(page);
+
+  // One copy for this account, and it's the new passkey.
+  const after = await page.evaluate(() => localStorage.getItem("gk:passkeyUnlock") ?? "");
+  const id = (raw: string) => {
+    const v = JSON.parse(raw) as { credentialId: string } | { credentialId: string }[];
+    const list = Array.isArray(v) ? v : [v];
+    expect(list).toHaveLength(1);
+    return list[0].credentialId;
+  };
+  expect(id(after)).not.toBe(id(before));
+
+  // And it signs in by itself next time.
+  await reopen(page);
+  await expect(page.getByTestId("savings-hero")).toBeVisible({ timeout: 60_000 });
+});
+
+test("Face ID: a send can go on with the password after Face ID fails", async ({ page }) => {
+  test.setTimeout(150_000);
+  await addFaceId(page);
+  const seen = await lockedDevice(page);
+  await faceIdOn(page);
+
+  // The next Face ID, on "Confirm it's you", is cancelled.
+  await page.evaluate(() => {
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    let cancelled = false;
+    navigator.credentials.get = async (o?: CredentialRequestOptions) => {
+      if (!cancelled) {
+        cancelled = true;
+        throw new DOMException("cancelled", "NotAllowedError");
+      }
+      return get(o);
+    };
+  });
+  await page.getByTestId("savings-hero").getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: "Send all" }).click();
+  await page.getByLabel("Bitcoin address").fill(fixture.recipient);
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("Face ID didn't go through. Try again.")).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("faceid-use-password").click();
+  await expect(page.getByText("Face ID didn't go through")).toHaveCount(0);
+  await page.getByLabel("Enter your password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByRole("heading", { name: "Check it" })).toBeVisible({ timeout: 90_000 });
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText(/Sent ✓/)).toBeVisible({ timeout: 90_000 });
+  expect(seen.signedBody).toBeTruthy();
 });
 
 test("Face ID: when it can't open this vault, the password shows", async ({ page }) => {

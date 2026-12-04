@@ -466,6 +466,7 @@ export function SendPage({ onNavigate }: { onNavigate: (r: Route) => void }) {
           busy={busy}
           busyLabel={phase === "signing" ? "Getting it ready…" : undefined}
           error={error}
+          onUsePassword={() => setError(null)}
           onFaceId={(keks) => {
             if (!busy) void onSign({ kind: "passkey", keks });
           }}

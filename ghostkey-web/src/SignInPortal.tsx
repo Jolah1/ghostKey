@@ -81,6 +81,7 @@ import {
   kekCacheKey,
   openPasskey,
   passkeyFor,
+  passkeySupported,
   PasskeyMissingKey,
   shouldOfferPasskey,
 } from "./crypto/passkey";
@@ -169,6 +170,11 @@ export function SignInPortal({
   // Face ID is on for this owner on this device: it's the way in, with
   // the password one tap away.
   const [usePasswordHere, setUsePasswordHere] = useState(false);
+  // Face ID failed on this page: "Use password" shows under Sign in.
+  const [faceIdFailed, setFaceIdFailed] = useState(false);
+  // The password was used because Face ID didn't work: once it opens,
+  // offer to set Face ID up again, replacing this phone's old copy.
+  const redoFaceId = useRef(false);
   const faceIdUnlock =
     trustedUnlock && !usePasswordHere && Boolean(passkeyFor(storedEmailHash));
   // The password keys from a password sign-in, held only while the
@@ -199,6 +205,8 @@ export function SignInPortal({
     setChosenEmail(address);
     setUseEmailLink(false);
     setUsePasswordHere(false);
+    setFaceIdFailed(false);
+    redoFaceId.current = false;
     setPassword("");
     setError(null);
     setPhase({ kind: "idle" });
@@ -448,7 +456,9 @@ export function SignInPortal({
           tokens[meta.id] = decryptedToken;
         }
         // Keep copies for the Face ID offer, before the keys are wiped.
-        if (how === "password" && shouldOfferPasskey(emailHash) && tokens[localVaultId]) {
+        const offer =
+          shouldOfferPasskey(emailHash) || (redoFaceId.current && passkeySupported());
+        if (how === "password" && offer && tokens[localVaultId]) {
           offerKeks.current = new Map([...keks].map(([k, v]) => [k, new Uint8Array(v)]));
         }
       } finally {
@@ -472,8 +482,14 @@ export function SignInPortal({
       offerKeks.current = null;
       const passkeyMessage = passkeyErrorMessage(e);
       if (passkeyMessage) {
-        // Face ID can't work here at all: the password is the way in.
-        if (passkeyNeedsPassword(e)) setUsePasswordHere(true);
+        // Face ID can't work here at all: the password is the way in,
+        // and Face ID is offered again once it opens.
+        if (passkeyNeedsPassword(e)) {
+          setUsePasswordHere(true);
+          redoFaceId.current = true;
+        } else {
+          setFaceIdFailed(true);
+        }
         setError(passkeyMessage);
         setPhase({ kind: "idle" });
         return;
@@ -739,7 +755,11 @@ export function SignInPortal({
         <div className="mx-auto max-w-md px-5 py-12 md:py-16">
           <header>
             <h1 className="m-0 font-display text-[32px] font-extrabold leading-[1.1] tracking-[-0.02em] text-[var(--text)]">
-              {phase.confirm ? "One more time" : "Use Face ID next time?"}
+              {phase.confirm
+                ? "One more time"
+                : passkeyFor(storedEmailHash)
+                ? "Set up Face ID again?"
+                : "Use Face ID next time?"}
             </h1>
             <p className="m-0 mt-2.5 text-[17px] leading-normal text-muted">
               {phase.confirm ? "Tap Confirm to finish." : "Sign in and send with Face ID."}
@@ -943,6 +963,20 @@ export function SignInPortal({
               >
                 Sign in
               </Button>
+              {faceIdFailed && phase.kind === "idle" ? (
+                <button
+                  type="button"
+                  data-testid="use-password"
+                  className="mt-5 block w-full text-center text-sm font-medium text-muted underline-offset-2 hover:text-[var(--text)] hover:underline"
+                  onClick={() => {
+                    setUsePasswordHere(true);
+                    redoFaceId.current = true;
+                    setError(null);
+                  }}
+                >
+                  Use password
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="mt-6">
