@@ -1773,7 +1773,7 @@ mod http_tests {
         insert_vault(&state.db, "vault-bal", None).await;
         sqlx::query(
             "UPDATE vaults SET balance_confirmed_sat = 1000, balance_unconfirmed_sat = 50, \
-                    balance_checked_at = ? WHERE id = 'vault-bal'",
+                    balance_incoming_sat = 40, balance_checked_at = ? WHERE id = 'vault-bal'",
         )
         .bind(chrono::Utc::now().to_rfc3339())
         .execute(&state.db)
@@ -1796,6 +1796,39 @@ mod http_tests {
         assert_eq!(v["confirmed_sat"], 1000);
         assert_eq!(v["unconfirmed_sat"], 50);
         assert_eq!(v["total_sat"], 1050);
+        // Of the 50 on the way, 40 is someone else's deposit (the rest is
+        // change from a send).
+        assert_eq!(v["incoming_sat"], 40);
+    }
+
+    #[tokio::test]
+    async fn incoming_is_never_more_than_what_is_unconfirmed() {
+        // A send saved a newer, smaller balance after the scan that saw
+        // the deposit: incoming can't exceed what's still unconfirmed.
+        let state = fresh_state().await;
+        insert_vault(&state.db, "vault-bal2", None).await;
+        sqlx::query(
+            "UPDATE vaults SET balance_confirmed_sat = 0, balance_unconfirmed_sat = 30, \
+                    balance_incoming_sat = 500, balance_checked_at = ? WHERE id = 'vault-bal2'",
+        )
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(&state.db)
+        .await
+        .unwrap();
+        let resp = routes::router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .uri("/vaults/vault-bal2/balance")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["incoming_sat"], 30);
     }
 
     #[tokio::test]

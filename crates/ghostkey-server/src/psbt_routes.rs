@@ -1327,6 +1327,9 @@ pub(crate) async fn record_scan(
 pub(crate) struct ScanOutput {
     pub estimate: UnlockEstimate,
     pub balance: ScanBalance,
+    /// The part of `balance.unconfirmed_sat` coming in from someone else.
+    /// The rest is change from the owner's own send.
+    pub incoming_sat: u64,
     pub deposits: Vec<ConfirmedDeposit>,
     pub still_unspent: Vec<String>,
 }
@@ -1336,6 +1339,18 @@ pub(crate) struct ScanOutput {
 pub(crate) struct ScanBalance {
     pub confirmed_sat: u64,
     pub unconfirmed_sat: u64,
+}
+
+/// Remember how much is on its way in, for Activity. Best effort.
+pub(crate) async fn save_incoming(db: &sqlx::SqlitePool, vault_id: &str, incoming_sat: u64) {
+    if let Err(e) = sqlx::query("UPDATE vaults SET balance_incoming_sat = ? WHERE id = ?")
+        .bind(incoming_sat as i64)
+        .bind(vault_id)
+        .execute(db)
+        .await
+    {
+        tracing::warn!(vault_id = %vault_id, error = ?e, "could not save incoming balance");
+    }
 }
 
 /// Remember `balance` as the vault's last known balance, for
@@ -1462,6 +1477,7 @@ pub(crate) async fn scan_unlock_estimate(
                 confirmed_sat: bal.confirmed.to_sat(),
                 unconfirmed_sat: (bal.trusted_pending + bal.untrusted_pending).to_sat(),
             },
+            incoming_sat: bal.untrusted_pending.to_sat(),
             deposits,
             still_unspent,
         })
@@ -1686,6 +1702,7 @@ pub(crate) async fn scan_and_cache(
         now,
     )
     .await;
+    save_incoming(db, &input.vault_id, out.incoming_sat).await;
 
     let est = out.estimate.clone();
     if let Err(e) = sqlx::query(
@@ -2055,6 +2072,9 @@ pub struct VaultBalanceView {
     pub confirmed_sat: u64,
     pub unconfirmed_sat: u64,
     pub total_sat: u64,
+    /// Of `unconfirmed_sat`, what is coming in from someone else (a
+    /// deposit not yet confirmed), as opposed to change from a send.
+    pub incoming_sat: u64,
 }
 
 pub async fn get_vault_balance(
@@ -2069,16 +2089,18 @@ pub async fn get_vault_balance(
         Option<i64>,    // balance_confirmed_sat
         Option<i64>,    // balance_unconfirmed_sat
         Option<String>, // balance_checked_at
+        Option<i64>,    // balance_incoming_sat
     );
     let row: Option<Row> = sqlx::query_as(
         r#"SELECT network, descriptor_external, descriptor_internal, timelock_blocks,
-                  balance_confirmed_sat, balance_unconfirmed_sat, balance_checked_at
+                  balance_confirmed_sat, balance_unconfirmed_sat, balance_checked_at,
+                  balance_incoming_sat
              FROM vaults WHERE id = ?"#,
     )
     .bind(&id)
     .fetch_optional(&state.db)
     .await?;
-    let (network_s, ext, int_, timelock, saved_conf, saved_unconf, saved_at) =
+    let (network_s, ext, int_, timelock, saved_conf, saved_unconf, saved_at, saved_in) =
         row.ok_or(ApiError::NotFound)?;
     crate::config::parse_network(&network_s).map_err(|name| {
         ApiError::Validation(format!(
@@ -2101,6 +2123,9 @@ pub async fn get_vault_balance(
                 confirmed_sat: c,
                 unconfirmed_sat: u,
                 total_sat: c + u,
+                // Never more than what's unconfirmed: a send may have
+                // saved a newer balance since the scan that saw it.
+                incoming_sat: (saved_in.unwrap_or(0).max(0) as u64).min(u),
             }));
         }
     }
@@ -2126,6 +2151,7 @@ pub async fn get_vault_balance(
         confirmed_sat,
         unconfirmed_sat,
         total_sat: confirmed_sat + unconfirmed_sat,
+        incoming_sat: out.incoming_sat.min(unconfirmed_sat),
     }))
 }
 

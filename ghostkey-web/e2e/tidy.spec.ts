@@ -111,6 +111,31 @@ test("signed in: no mainnet banner, a tidy menu, and the AI chat opens from it",
   await expect(page.getByRole("dialog", { name: "GhostKey AI chat" })).toBeVisible();
 });
 
+test("Activity shows money on its way in, but not a send's change", async ({ page }) => {
+  await mock(page, true);
+  let incoming = 12_000;
+  await page.route(`**/api/vaults/${VAULT_ID}/balance`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        vault_id: VAULT_ID, network: "regtest", confirmed_sat: 450_000, unconfirmed_sat: 20_000,
+        total_sat: 470_000, incoming_sat: incoming,
+      }),
+    }),
+  );
+  await page.goto(`${base}/#/activity`);
+  const row = page.getByTestId("activity-incoming");
+  await expect(row).toContainText("On its way in");
+  await expect(row).toContainText("12,000 sats coming in");
+
+  // Only change from a send is confirming: nothing is coming in.
+  incoming = 0;
+  await page.reload();
+  await expect(page.getByTestId("activity-savings")).toBeVisible();
+  await expect(page.getByTestId("activity-incoming")).toHaveCount(0);
+});
+
 test("Activity leads with savings; heir contact shows only email", async ({ page }) => {
   await mock(page, true);
   await page.goto(`${base}/#/activity`);

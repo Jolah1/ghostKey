@@ -175,6 +175,9 @@ export function ActivityPage({
   const [network, setNetwork] = useState<string>("");
   const [savings, setSavings] = useState<SavingsView | null>(null);
   const [loading, setLoading] = useState(true);
+  // Deposits still confirming, across the shares. A deposit only becomes
+  // a "Received" entry once it confirms; until then it shows on top.
+  const [incoming, setIncoming] = useState(0);
 
   const load = useCallback(async () => {
     if (!activeId) {
@@ -186,6 +189,14 @@ export function ActivityPage({
       .getSavings(activeId, ownerToken)
       .then(setSavings)
       .catch(() => {});
+    void Promise.all(
+      groupVaults.map((g) =>
+        api
+          .getVaultBalance(g.id)
+          .then((b) => b.incoming_sat ?? 0)
+          .catch(() => 0),
+      ),
+    ).then((parts) => setIncoming(parts.reduce((a, b) => a + b, 0)));
     // Network drives the explorer links; a failure here just drops them.
     try {
       const v = await api.getVault(activeId, ownerToken);
@@ -243,13 +254,33 @@ export function ActivityPage({
           </div>
         ) : loading ? (
           <p className="mt-10 text-sm text-muted">Loading…</p>
-        ) : events.length === 0 ? (
+        ) : events.length === 0 && incoming === 0 ? (
           <p className="mt-10 text-sm text-muted">Nothing yet.</p>
         ) : (
           <ul
             role="list"
             className="mt-8 divide-y divide-[var(--border)]"
           >
+            {incoming > 0 ? (
+              <li className="py-4" data-testid="activity-incoming">
+                <div className="flex items-start gap-3 text-sm">
+                  <span
+                    aria-hidden="true"
+                    className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--accent)]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p>
+                      <strong className="font-semibold text-[var(--text)]">On its way in</strong>
+                    </p>
+                    <p className="mt-0.5 text-muted">
+                      {balanceHidden() ? "Money is coming in." : `${formatAmount(incoming, unit)} coming in.`} It
+                      shows as received once it confirms.
+                    </p>
+                  </div>
+                  <span className="shrink-0 font-mono text-xs text-dim">now</span>
+                </div>
+              </li>
+            ) : null}
             {events.map((e) => {
               const line = detailLine(e, unit);
               const txid = txidOf(e);
