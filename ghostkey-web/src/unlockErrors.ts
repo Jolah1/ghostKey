@@ -1,9 +1,20 @@
 import { ApiError } from "./api";
 import { PasskeyCancelled, PasskeyMissingKey, PasskeyUnavailable } from "./crypto/passkey";
 
+/** Chrome on an iPhone keeps passkeys in Google Password Manager. The
+ *  iPhone's sheet leads with a QR code, and the passkey is behind
+ *  "More from Chrome". */
+export function isIphoneChrome(ua: string = typeof navigator === "undefined" ? "" : navigator.userAgent): boolean {
+  return /CriOS\//.test(ua);
+}
+
 /** Plain words for a Face ID / fingerprint failure, or null if it wasn't one. */
-export function passkeyErrorMessage(e: unknown): string | null {
-  if (e instanceof PasskeyCancelled) return "Face ID didn't go through. Try again.";
+export function passkeyErrorMessage(e: unknown, ua?: string): string | null {
+  if (e instanceof PasskeyCancelled) {
+    return isIphoneChrome(ua)
+      ? "Face ID didn't go through. If you see a QR code, tap More from Chrome."
+      : "Face ID didn't go through. Try again.";
+  }
   if (e instanceof PasskeyMissingKey) return "Face ID can't open this. Use your password.";
   if (e instanceof PasskeyUnavailable) return "Face ID isn't working here. Use your password.";
   return null;

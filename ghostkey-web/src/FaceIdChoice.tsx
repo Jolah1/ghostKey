@@ -1,11 +1,12 @@
 /**
  * The "confirm it's you" step, where Face ID is on: Face ID starts by
- * itself, and one short button tries again. The password is not offered
- * here (that switch lives in Settings), except when Face ID can't work at
- * all on this phone (`needPassword`), so nobody is locked out mid-task.
+ * itself, and one short button tries again. After a failure, "Use
+ * password" shows the page's password form instead; it also shows when
+ * Face ID can't work at all on this phone (`needPassword`), so nobody is
+ * locked out mid-task.
  * Where Face ID isn't set up, the page's own password form shows as is.
  */
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openPasskey, passkeyFor } from "./crypto/passkey";
 import { hashEmailForLookup } from "./crypto/sealing";
 import { getVaultMeta } from "./vaultStore";
@@ -25,6 +26,7 @@ export function FaceIdChoice({
   label = "Unlock",
   needPassword = false,
   onFaceId,
+  onUsePassword,
   children,
 }: {
   vaultId: string | null | undefined;
@@ -38,11 +40,14 @@ export function FaceIdChoice({
   needPassword?: boolean;
   /** Gets the Face ID result, already started (on open, or in the tap). */
   onFaceId: (keks: Promise<Map<string, Uint8Array>>) => void;
+  /** The owner chose the password after Face ID failed. */
+  onUsePassword?: () => void;
   /** The page's password form. */
   children: ReactNode;
 }) {
   const emailHash = ownerEmailHash(vaultId);
-  const ready = Boolean(passkeyFor(emailHash)) && !needPassword;
+  const [usePassword, setUsePassword] = useState(false);
+  const ready = Boolean(passkeyFor(emailHash)) && !needPassword && !usePassword;
   const started = useRef(false);
 
   const start = () => {
@@ -80,6 +85,19 @@ export function FaceIdChoice({
       >
         {busy && busyLabel ? busyLabel : label}
       </Button>
+      {error && !busy ? (
+        <button
+          type="button"
+          data-testid="faceid-use-password"
+          className="mt-5 block w-full text-center text-sm font-medium text-muted underline-offset-2 hover:text-[var(--text)] hover:underline"
+          onClick={() => {
+            setUsePassword(true);
+            onUsePassword?.();
+          }}
+        >
+          Use password
+        </button>
+      ) : null}
     </div>
   );
 }

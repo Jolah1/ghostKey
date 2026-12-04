@@ -217,6 +217,7 @@ export function UpgradePage({ onNavigate }: { onNavigate: (r: Route) => void }) 
           busy={busy != null}
           busyLabel={busy === "signing" ? "Preparing…" : undefined}
           error={error}
+          onUsePassword={() => setError(null)}
           onFaceId={(keks) => {
             if (!busy) void sign({ kind: "passkey", keks });
           }}

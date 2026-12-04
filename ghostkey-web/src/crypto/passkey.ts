@@ -190,7 +190,10 @@ async function prfFromGet(
         userVerification: "required",
         allowCredentials: [{ type: "public-key", id: credentialId }],
         extensions: { prf: { eval: { first: salt } } },
-      },
+        // Ask for this phone's own Face ID first, not a QR code for
+        // another device. Browsers that don't know hints ignore it.
+        hints: ["client-device"],
+      } as PublicKeyCredentialRequestOptions,
     })) as PublicKeyCredential | null;
   } catch (e) {
     throw asPasskeyError(e);
@@ -233,7 +236,8 @@ export async function enablePasskey(
         authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
         timeout: TIMEOUT_MS,
         extensions: { prf: { eval: { first: prfSalt } } },
-      },
+        hints: ["client-device"],
+      } as PublicKeyCredentialCreationOptions,
     })) as PublicKeyCredential | null;
   } catch (e) {
     throw asPasskeyError(e);

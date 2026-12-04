@@ -247,6 +247,7 @@ export function LockGoalPage({ onNavigate }: { onNavigate: (r: Route) => void })
           busy={busy}
           busyLabel={`Locking… ${pct}%`}
           error={error}
+          onUsePassword={() => setError(null)}
           onFaceId={(keks) => {
             if (!busy) void lockIt({ kind: "passkey", keks });
           }}
