@@ -312,6 +312,9 @@ function DrillFlow({ view, token }: { view: ClaimView; token: string }) {
   const h = v.heirCode;
   const codeCheck = view.heir_code;
   const [codeResult, setCodeResult] = useState<"ok" | "missing" | null>(null);
+  // Ask first, then show the box: typing the message's code into the
+  // five-word box was the usual mix-up.
+  const [hasWords, setHasWords] = useState(false);
 
   const finish = async () => {
     setFinishing(true);
@@ -373,14 +376,26 @@ function DrillFlow({ view, token }: { view: ClaimView; token: string }) {
           {codeCheck && (
             <div className="mt-6 card-flat p-4" data-testid="drill-code">
               <p className="font-bold">{h.drillTitle}</p>
-              <p className="mt-1 text-sm text-muted">{h.drillBody}</p>
+              {codeResult === null && !hasWords ? (
+                <>
+                  <p className="mt-1 text-sm text-muted">{h.drillAsk(view.owner_name ?? null)}</p>
+                  <div className="mt-4 flex flex-wrap gap-3">
+                    <Button onClick={() => setHasWords(true)}>{h.drillYes}</Button>
+                    <Button variant="ghost" onClick={() => setCodeResult("missing")}>
+                      {h.drillMissing}
+                    </Button>
+                  </div>
+                </>
+              ) : codeResult === null ? (
+                <p className="mt-1 text-sm text-muted">{h.drillBody}</p>
+              ) : null}
               {codeResult === "ok" ? (
                 <div className="mt-3">
                   <InlineAlert tone="ok">{h.drillOk}</InlineAlert>
                 </div>
               ) : codeResult === "missing" ? (
-                <p className="mt-3 text-sm text-muted">{h.drillMissingBody}</p>
-              ) : (
+                <p className="mt-3 text-sm text-muted">{h.drillMissingBody(view.owner_name ?? null)}</p>
+              ) : hasWords ? (
                 <>
                   <HeirCodeEntry
                     submitLabel={h.drillCheck}
@@ -401,7 +416,7 @@ function DrillFlow({ view, token }: { view: ClaimView; token: string }) {
                     {h.drillMissing}
                   </button>
                 </>
-              )}
+              ) : null}
             </div>
           )}
           {error != null && <ClaimErrorBlock error={error} context="resolve" />}

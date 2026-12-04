@@ -31,6 +31,9 @@ export interface HeirProfileView {
   contact: string | null;
   channel: string | null;
   note: string | null;
+  /** The owner's name as the heir knows them ("Mum"). Missing on older
+   *  servers; null when not set, and messages say "someone close to you". */
+  from_name?: string | null;
   /** When a provider last confirmed it delivered something to this
    *  address (#327). `null` means we have no proof, which is NOT the
    *  same as a bad address — it reads null until the owner runs a
@@ -390,6 +393,8 @@ export interface ClaimView {
   next_deadline_at: string;
   heir_channel: string | null;
   heir_display_name: string | null;
+  /** The owner's name as the heir knows them, when given. */
+  owner_name?: string | null;
   /** When the claim-challenge safety wait ends and the claim can be
    *  completed. Absent/null when there's no wait (window disabled or
    *  already elapsed). While set in the future, the claim page shows
@@ -799,6 +804,13 @@ export const api = {
    *  and the note left for them) for the dashboard heir panel. */
   getVaultHeir: (id: string, ownerToken: string | null) =>
     request<HeirProfileView>(`/vaults/${id}/heir`, {}, ownerToken),
+  /** Owner-only: your name as your heirs know you. Empty clears it. */
+  setOwnerName: (id: string, ownerToken: string | null, fromName: string) =>
+    request<HeirProfileView>(
+      `/vaults/${id}/owner-name`,
+      { method: "PUT", body: JSON.stringify({ from_name: fromName }) },
+      ownerToken,
+    ),
   /** Owner-only: change how the heir is reached (contact address +
    *  channel). The heir's name is preserved server-side. Returns the
    *  updated profile. On `heir_derived` vaults the server refuses an

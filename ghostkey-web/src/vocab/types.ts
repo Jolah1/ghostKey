@@ -151,11 +151,14 @@ export interface HeirCodeVocab {
   videoLocked: string;
   videoUnlock: string;
   drillTitle: string;
+  /** "Do you have the five words {name} gave you?" (name may be null). */
+  drillAsk: (ownerName: string | null) => string;
+  drillYes: string;
   drillBody: string;
   drillCheck: string;
   drillOk: string;
   drillMissing: string;
-  drillMissingBody: string;
+  drillMissingBody: (ownerName: string | null) => string;
 }
 
 export interface DrillVocab {

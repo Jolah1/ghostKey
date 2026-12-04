@@ -11,6 +11,7 @@ import { DidYouMean, swapDomain } from "./DidYouMean";
 import { useEffect, useState } from "react";
 
 import type { Route } from "./App";
+import { OwnerNameForm } from "./OwnerNameForm";
 import { api, ApiError } from "./api";
 import { ShowHeirCodeCard } from "./HeirCodeCard";
 import { useActiveVault } from "./useActiveVault";
@@ -103,13 +104,20 @@ export function PracticeRunPage({ onNavigate }: PageProps) {
   // The card's copy names the channel the practice actually travels on
   // (email, text, WhatsApp), which only the server's heir profile knows.
   const [heirChannel, setHeirChannel] = useState<HeirChannel>(undefined);
+  // The practice message names you ("Mum set this up"). Without a name it
+  // says "someone close to you", so ask for it first. undefined: loading.
+  const [ownerName, setOwnerName] = useState<string | null | undefined>(undefined);
+  const [nameSkipped, setNameSkipped] = useState(false);
   useEffect(() => {
     if (!meta?.id || !ownerToken) return;
     let alive = true;
     api
       .getVaultHeir(meta.id, ownerToken)
       .then((h) => {
-        if (alive) setHeirChannel((h.channel as HeirChannel) ?? null);
+        if (!alive) return;
+        setHeirChannel((h.channel as HeirChannel) ?? null);
+        // An older server doesn't send it: don't ask.
+        setOwnerName(h.from_name === undefined ? "" : h.from_name);
       })
       .catch(() => {
         /* unknown channel keeps the generic wording */
@@ -127,7 +135,26 @@ export function PracticeRunPage({ onNavigate }: PageProps) {
       intro="No money moves, and nothing changes."
       onNavigate={onNavigate}
     >
-      {ready && meta && vault ? (
+      {ready && meta && vault && ownerName === null && !nameSkipped ? (
+        <div data-testid="practice-name">
+          <p className="m-0 mb-6 text-base text-[var(--text-body)]">
+            First, your name. The message to {meta.heir.name || "your heir"} will say it&apos;s from you.
+          </p>
+          <OwnerNameForm
+            initial=""
+            ownerEmail={meta.owner.address}
+            saveLabel="Next"
+            onSaved={(n) => (n ? setOwnerName(n) : setNameSkipped(true))}
+          />
+          <button
+            type="button"
+            className="mt-5 block w-full text-center text-sm font-medium text-muted underline-offset-2 hover:underline"
+            onClick={() => setNameSkipped(true)}
+          >
+            Skip
+          </button>
+        </div>
+      ) : ready && meta && vault ? (
         <PracticeClaimCard
           vaultId={meta.id}
           ownerToken={ownerToken}

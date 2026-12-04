@@ -15,6 +15,7 @@ import { Button, Field, InlineAlert } from "./ui";
 import { formatAmount, useUnit } from "./units";
 import { passkeyErrorMessage } from "./unlockErrors";
 import { useActiveVault } from "./useActiveVault";
+import { OwnerNameForm } from "./OwnerNameForm";
 import {
   getAllVaultMetas,
   getKnownAccounts,
@@ -27,10 +28,11 @@ import {
   type VaultMeta,
 } from "./vaultStore";
 
-type Step = "list" | "faceid" | "close" | "closed";
+type Step = "list" | "name" | "faceid" | "close" | "closed";
 
 const TITLES: Record<Step, string> = {
   list: "Settings",
+  name: "Your name",
   faceid: "Face ID",
   close: "Close this vault",
   closed: "Vault closed",
@@ -61,6 +63,21 @@ export function SettingsPage({ onNavigate }: { onNavigate: (r: Route) => void })
   const emailHash = meta ? hashEmailForLookup(meta.owner.address) : null;
   const [faceIdOn, setFaceIdOn] = useState(() => Boolean(passkeyFor(emailHash)));
   useEffect(() => setFaceIdOn(Boolean(passkeyFor(emailHash))), [emailHash]);
+  // Your name as your heirs know you: undefined while loading.
+  const [ownerName, setOwnerName] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!activeId) return;
+    const token = getVaultOwnerToken(activeId);
+    if (!token) return;
+    let alive = true;
+    api
+      .getVaultHeir(activeId, token)
+      .then((h) => alive && setOwnerName(h.from_name ?? null))
+      .catch(() => alive && setOwnerName(null));
+    return () => {
+      alive = false;
+    };
+  }, [activeId]);
 
   if (step === "closed") {
     return (
@@ -89,6 +106,20 @@ export function SettingsPage({ onNavigate }: { onNavigate: (r: Route) => void })
   }
 
   const back = () => setStep("list");
+  if (step === "name") {
+    return (
+      <PageShell title={TITLES.name} onNavigate={onNavigate} onBack={back} backLabel="Back to settings">
+        <OwnerNameForm
+          initial={ownerName ?? ""}
+          ownerEmail={meta.owner.address}
+          onSaved={(n) => {
+            setOwnerName(n || null);
+            back();
+          }}
+        />
+      </PageShell>
+    );
+  }
   if (step === "faceid") {
     return (
       <PageShell title={TITLES.faceid} onNavigate={onNavigate} onBack={back} backLabel="Back to settings">
@@ -107,6 +138,12 @@ export function SettingsPage({ onNavigate }: { onNavigate: (r: Route) => void })
   return (
     <PageShell title={TITLES.list} onNavigate={onNavigate}>
       <div className="border-t border-app">
+        <Row
+          label="Your name"
+          value={ownerName === undefined ? "" : ownerName || "Not set"}
+          onClick={() => setStep("name")}
+          testId="settings-name"
+        />
         {passkeySupported() ? (
           <Row label="Face ID" value={faceIdOn ? "On" : "Off"} onClick={() => setStep("faceid")} testId="settings-faceid" />
         ) : null}

@@ -165,11 +165,15 @@ export const en: Vocab = {
     videoLocked: "There's a video message for you. Enter your heir code to watch it.",
     videoUnlock: "Watch the message",
     drillTitle: "Try your heir code",
-    drillBody: "On the real day you'll need the five words you were given. Type them here to check they work. Nothing gets unlocked today.",
+    drillAsk: (n) =>
+      `Do you have the five words ${n ?? "the person who set this up"} gave you? They're not the code from your message.`,
+    drillYes: "Yes, check them",
+    drillBody: "Type the five words to check they work. Nothing gets unlocked today.",
     drillCheck: "Check my code",
     drillOk: "Your code works. Keep it safe and private.",
-    drillMissing: "I don't have the code",
-    drillMissingBody: "That's okay. When you finish, we'll tell the person who set this up to give it to you again.",
+    drillMissing: "I don't have the five words",
+    drillMissingBody: (n) =>
+      `That's okay. When you finish, we'll tell ${n ?? "the person who set this up"} to give them to you again.`,
   },
   claimCommon: {
     whatIsBeingPassedOn: "What's being passed on",
