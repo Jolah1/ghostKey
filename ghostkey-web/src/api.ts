@@ -996,6 +996,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ token }),
     }),
+  /** The installed app's way in: the 6-digit code from the same sign-in
+   *  email. 404 for any miss (wrong, used, expired, out of tries). */
+  exchangeOwnerRecoveryCode: (owner_email_hash: string, code: string) =>
+    request<OwnerRecoveryExchange>("/recovery/exchange-code", {
+      method: "POST",
+      body: JSON.stringify({ owner_email_hash, code }),
+    }),
   /** Fetch sealed owner material for an already authenticated owner
    *  workflow. Public recovery uses the one-time exchange above. */
   getSealedBlobs: (id: string, ownerToken: string) =>

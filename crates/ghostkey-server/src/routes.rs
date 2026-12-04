@@ -142,7 +142,11 @@ fn router_with_legacy_recovery(state: Arc<AppState>, legacy_public_recovery: boo
 
     let find_routes: Router<Arc<AppState>> = Router::new()
         .route("/recovery/request", post(request_owner_recovery))
-        .route("/recovery/exchange", post(exchange_owner_recovery));
+        .route("/recovery/exchange", post(exchange_owner_recovery))
+        .route(
+            "/recovery/exchange-code",
+            post(exchange_owner_recovery_code),
+        );
     let find_routes = if legacy_public_recovery {
         find_routes.route("/vaults/find", post(find_vaults_by_email_legacy))
     } else {
@@ -4145,6 +4149,8 @@ async fn find_vaults_by_email_legacy(
 const OWNER_RECOVERY_TTL_MINUTES: i64 = 15;
 const OWNER_RECOVERY_COOLDOWN_MINUTES: i64 = 10;
 const OWNER_RECOVERY_USED_RETENTION_HOURS: i64 = 24;
+/// Wrong sign-in codes allowed per email before the code is spent.
+const SIGNIN_CODE_TRIES: i64 = 5;
 
 async fn request_owner_recovery(
     State(state): State<Arc<AppState>>,
@@ -4232,25 +4238,30 @@ async fn request_owner_recovery(
                 .execute(&mut *tx)
                 .await?;
                 let issued = issue_claim_token();
+                let code = crypto::issue_signin_code();
                 sqlx::query(
                     r#"INSERT INTO owner_recovery_challenges
-                       (token_hash, owner_email_hash, created_at, expires_at)
-                       VALUES (?, ?, ?, ?)"#,
+                       (token_hash, owner_email_hash, created_at, expires_at, code_hash)
+                       VALUES (?, ?, ?, ?, ?)"#,
                 )
                 .bind(&issued.hash_hex)
                 .bind(&hash)
                 .bind(now.to_rfc3339())
                 .bind(expires.to_rfc3339())
+                .bind(crypto::signin_code_hash(&issued.hash_hex, &code))
                 .execute(&mut *tx)
                 .await?;
                 tx.commit().await?;
 
                 let base = crate::scheduler::public_base_url();
                 let link = format!("{base}/#/recover/{}", issued.token);
+                let spaced = format!("{} {}", &code[..3], &code[3..]);
                 let body = format!(
                     "Hi,\n\n\
                      Here's your link to sign in to GhostKey on a new device. It \
                      works for {OWNER_RECOVERY_TTL_MINUTES} minutes:\n{link}\n\n\
+                     Using the GhostKey app on your home screen? Enter this code \
+                     there instead:\n\n{spaced}\n\n\
                      Didn't ask for it? Ignore this email. Nobody can open your \
                      vault without your password.\n\nFrom GhostKey"
                 );
@@ -4319,7 +4330,86 @@ async fn exchange_owner_recovery(
     .fetch_optional(&state.db)
     .await?;
     let owner_email_hash = owner_email_hash.ok_or(ApiError::NotFound)?;
+    Ok(Json(recovery_bundles(&state.db, &owner_email_hash).await?))
+}
 
+#[derive(Debug, Deserialize)]
+pub struct ExchangeOwnerRecoveryCodeRequest {
+    pub owner_email_hash: String,
+    pub code: String,
+}
+
+/// The installed app's way in: the 6-digit code from the sign-in email,
+/// for the same email. One use, the link's 15 minutes, and five tries.
+/// Every miss (unknown email, wrong, used, expired, out of tries) is the
+/// same 404, so it says nothing about the address. The password is still
+/// needed to open anything it returns.
+async fn exchange_owner_recovery_code(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ExchangeOwnerRecoveryCodeRequest>,
+) -> Result<Json<OwnerRecoveryExchange>, ApiError> {
+    let hash = req.owner_email_hash.trim().to_lowercase();
+    if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(ApiError::Validation(
+            "owner_email_hash must be 64 hex characters".into(),
+        ));
+    }
+    let code: String = req
+        .code
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
+        return Err(ApiError::Validation("The code is 6 digits.".into()));
+    }
+    let now = Utc::now().to_rfc3339();
+    // Spend a try first, atomically, so parallel guesses can't go past
+    // the limit.
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
+        r#"UPDATE owner_recovery_challenges
+              SET code_attempts = code_attempts + 1
+            WHERE token_hash = (
+                    SELECT token_hash FROM owner_recovery_challenges
+                     WHERE owner_email_hash = ?
+                       AND used_at IS NULL
+                       AND expires_at > ?
+                       AND code_hash IS NOT NULL
+                     ORDER BY created_at DESC
+                     LIMIT 1)
+              AND code_attempts < ?
+        RETURNING token_hash, code_hash"#,
+    )
+    .bind(&hash)
+    .bind(&now)
+    .bind(SIGNIN_CODE_TRIES)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((token_hash, Some(code_hash))) = row else {
+        return Err(ApiError::NotFound);
+    };
+    if !crypto::signin_code_matches(&token_hash, &code, &code_hash) {
+        return Err(ApiError::NotFound);
+    }
+    // The code and its link are one: using either spends both.
+    let used = sqlx::query(
+        "UPDATE owner_recovery_challenges SET used_at = ? WHERE token_hash = ? AND used_at IS NULL",
+    )
+    .bind(&now)
+    .bind(&token_hash)
+    .execute(&state.db)
+    .await?;
+    if used.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(Json(recovery_bundles(&state.db, &hash).await?))
+}
+
+/// Everything a new device needs after a sign-in link or code: the
+/// owner's email and each password vault's summary and sealed blobs.
+async fn recovery_bundles(
+    db: &sqlx::SqlitePool,
+    owner_email_hash: &str,
+) -> Result<OwnerRecoveryExchange, ApiError> {
     type RecoveryRow = (
         String,
         Option<String>,
@@ -4336,8 +4426,8 @@ async fn exchange_owner_recovery(
               AND password_salt_b64 IS NOT NULL
             ORDER BY created_at DESC"#,
     )
-    .bind(&owner_email_hash)
-    .fetch_all(&state.db)
+    .bind(owner_email_hash)
+    .fetch_all(db)
     .await?;
 
     let owner_email = if let Some((id, ..)) = rows.first() {
@@ -4346,7 +4436,7 @@ async fn exchange_owner_recovery(
              FROM vaults WHERE id = ?",
         )
         .bind(id)
-        .fetch_optional(&state.db)
+        .fetch_optional(db)
         .await?;
         match contact {
             Some((ct, nonce, channel)) => crate::notifier::parse_owner_contact(
@@ -4366,7 +4456,7 @@ async fn exchange_owner_recovery(
 
     let mut bundles = Vec::with_capacity(rows.len());
     for (id, label, status, created, next, locked_until, heir_unlock_at) in rows {
-        let sealed_blobs = load_sealed_blobs(&state.db, &id).await?;
+        let sealed_blobs = load_sealed_blobs(db, &id).await?;
         bundles.push(OwnerRecoveryBundle {
             vault: FoundVault {
                 id,
@@ -4380,10 +4470,10 @@ async fn exchange_owner_recovery(
             sealed_blobs,
         });
     }
-    Ok(Json(OwnerRecoveryExchange {
+    Ok(OwnerRecoveryExchange {
         owner_email,
         vaults: bundles,
-    }))
+    })
 }
 
 /// Sealed material returned to the owner's browser during cross-device
@@ -5216,6 +5306,229 @@ mod tests {
             exchange_owner_recovery(State(state), Json(ExchangeOwnerRecoveryRequest { token }))
                 .await;
         assert!(matches!(replay, Err(ApiError::NotFound)));
+    }
+
+    async fn recovery_body(state: &AppState, id: &str) -> String {
+        let (body_ct, body_nonce): (String, String) = sqlx::query_as(
+            "SELECT body_ciphertext, body_nonce FROM notifications \
+             WHERE vault_id = ? AND kind = 'owner_recovery' ORDER BY id DESC LIMIT 1",
+        )
+        .bind(id)
+        .fetch_one(&state.db)
+        .await
+        .expect("recovery notification");
+        String::from_utf8(
+            open_for_vault(
+                id,
+                &SealedContact {
+                    ciphertext_b64: body_ct,
+                    nonce_b64: body_nonce,
+                },
+            )
+            .expect("open"),
+        )
+        .unwrap()
+    }
+
+    /// The 6-digit code in the sign-in email, as "123 456".
+    async fn signin_code_from_notification(state: &AppState, id: &str) -> String {
+        let body = recovery_body(state, id).await;
+        let line = body
+            .split("there instead:\n\n")
+            .nth(1)
+            .and_then(|t| t.lines().next())
+            .expect("code in email");
+        assert!(
+            line.len() == 7 && line.as_bytes()[3] == b' ',
+            "spaced 6-digit code, got {line:?}"
+        );
+        line.to_string()
+    }
+
+    async fn exchange_code(
+        state: &Arc<AppState>,
+        hash: &str,
+        code: &str,
+    ) -> Result<Json<OwnerRecoveryExchange>, ApiError> {
+        exchange_owner_recovery_code(
+            State(state.clone()),
+            Json(ExchangeOwnerRecoveryCodeRequest {
+                owner_email_hash: hash.to_string(),
+                code: code.to_string(),
+            }),
+        )
+        .await
+    }
+
+    async fn request_signin(state: &Arc<AppState>, hash: &str) {
+        let _ = request_owner_recovery(
+            State(state.clone()),
+            Json(OwnerRecoveryRequest {
+                owner_email_hash: hash.to_string(),
+            }),
+        )
+        .await
+        .expect("request recovery");
+    }
+
+    /// A code that is not `code`, same shape.
+    fn other_code(code: &str) -> String {
+        let n: u32 = code.replace(' ', "").parse().unwrap();
+        format!("{:06}", (n + 1) % 1_000_000)
+    }
+
+    #[tokio::test]
+    async fn the_signin_code_opens_once_and_spends_the_link() {
+        ensure_test_master_key();
+        let state = fresh_state().await;
+        let hash = "1".repeat(64);
+        let id = "v-code-once";
+        insert_password_recovery_vault(&state, id, "owner@example.com", &hash).await;
+        request_signin(&state, &hash).await;
+        let code = signin_code_from_notification(&state, id).await;
+        let token = recovery_token_from_notification(&state, id).await;
+
+        // Typed as it reads in the email, with its space.
+        let Json(exchange) = exchange_code(&state, &hash, &code)
+            .await
+            .expect("code works");
+        assert_eq!(exchange.owner_email, "owner@example.com");
+        assert_eq!(exchange.vaults[0].vault.id, id);
+        assert_eq!(
+            exchange.vaults[0].sealed_blobs.owner_xprv_ct_b64,
+            "b3duZXJjdA"
+        );
+
+        assert!(matches!(
+            exchange_code(&state, &hash, &code).await,
+            Err(ApiError::NotFound)
+        ));
+        let link = exchange_owner_recovery(
+            State(state.clone()),
+            Json(ExchangeOwnerRecoveryRequest { token }),
+        )
+        .await;
+        assert!(
+            matches!(link, Err(ApiError::NotFound)),
+            "the link is spent too"
+        );
+    }
+
+    #[tokio::test]
+    async fn using_the_link_spends_the_code() {
+        ensure_test_master_key();
+        let state = fresh_state().await;
+        let hash = "2".repeat(64);
+        let id = "v-code-link";
+        insert_password_recovery_vault(&state, id, "owner@example.com", &hash).await;
+        request_signin(&state, &hash).await;
+        let code = signin_code_from_notification(&state, id).await;
+        let token = recovery_token_from_notification(&state, id).await;
+        let _ = exchange_owner_recovery(
+            State(state.clone()),
+            Json(ExchangeOwnerRecoveryRequest { token }),
+        )
+        .await
+        .expect("link works");
+        assert!(matches!(
+            exchange_code(&state, &hash, &code).await,
+            Err(ApiError::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn five_wrong_codes_spend_it() {
+        ensure_test_master_key();
+        let state = fresh_state().await;
+        let hash = "3".repeat(64);
+        let id = "v-code-tries";
+        insert_password_recovery_vault(&state, id, "owner@example.com", &hash).await;
+        request_signin(&state, &hash).await;
+        let code = signin_code_from_notification(&state, id).await;
+        let wrong = other_code(&code);
+        for _ in 0..4 {
+            assert!(matches!(
+                exchange_code(&state, &hash, &wrong).await,
+                Err(ApiError::NotFound)
+            ));
+        }
+        // The fifth try may still be the right one.
+        let _ = exchange_code(&state, &hash, &code)
+            .await
+            .expect("fifth try counts");
+
+        // A fresh request after the cooldown; five misses spend it, and
+        // the right code then fails too.
+        sqlx::query("UPDATE owner_recovery_challenges SET created_at = ?")
+            .bind(
+                (Utc::now() - Duration::minutes(OWNER_RECOVERY_COOLDOWN_MINUTES + 1)).to_rfc3339(),
+            )
+            .execute(&state.db)
+            .await
+            .unwrap();
+        request_signin(&state, &hash).await;
+        let code = signin_code_from_notification(&state, id).await;
+        let wrong = other_code(&code);
+        for _ in 0..SIGNIN_CODE_TRIES {
+            assert!(matches!(
+                exchange_code(&state, &hash, &wrong).await,
+                Err(ApiError::NotFound)
+            ));
+        }
+        assert!(matches!(
+            exchange_code(&state, &hash, &code).await,
+            Err(ApiError::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_signin_code_expires_with_its_link() {
+        ensure_test_master_key();
+        let state = fresh_state().await;
+        let hash = "4".repeat(64);
+        let id = "v-code-expired";
+        insert_password_recovery_vault(&state, id, "owner@example.com", &hash).await;
+        request_signin(&state, &hash).await;
+        let code = signin_code_from_notification(&state, id).await;
+        sqlx::query("UPDATE owner_recovery_challenges SET expires_at = ?")
+            .bind((Utc::now() - Duration::minutes(1)).to_rfc3339())
+            .execute(&state.db)
+            .await
+            .unwrap();
+        assert!(matches!(
+            exchange_code(&state, &hash, &code).await,
+            Err(ApiError::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_code_for_another_email_or_a_bad_shape_gets_nowhere() {
+        ensure_test_master_key();
+        let state = fresh_state().await;
+        let hash = "5".repeat(64);
+        let id = "v-code-other";
+        insert_password_recovery_vault(&state, id, "owner@example.com", &hash).await;
+        request_signin(&state, &hash).await;
+        let code = signin_code_from_notification(&state, id).await;
+        assert!(matches!(
+            exchange_code(&state, &"6".repeat(64), &code).await,
+            Err(ApiError::NotFound)
+        ));
+        for bad in ["12345", "1234567", "12a456", ""] {
+            assert!(matches!(
+                exchange_code(&state, &hash, bad).await,
+                Err(ApiError::Validation(_))
+            ));
+        }
+        // None of that spent a try.
+        let tries: i64 = sqlx::query_scalar("SELECT code_attempts FROM owner_recovery_challenges")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(tries, 0);
+        let _ = exchange_code(&state, &hash, &code)
+            .await
+            .expect("still works");
     }
 
     #[tokio::test]

@@ -376,6 +376,27 @@ pub fn claim_token_matches(presented: &str, stored_hash_hex: &str) -> bool {
     token_matches(presented, stored_hash_hex)
 }
 
+/// A 6-digit sign-in code, zero-padded, from the OS random source.
+pub fn issue_signin_code() -> String {
+    use rand::Rng;
+    format!("{:06}", rand::rngs::OsRng.gen_range(0..1_000_000u32))
+}
+
+/// What a sign-in code is stored as: bound to its link's token hash, so
+/// a code only ever opens the request it was sent with.
+pub fn signin_code_hash(token_hash: &str, code: &str) -> String {
+    hash_token(&signin_code_input(token_hash, code))
+}
+
+/// Constant-time check of a typed sign-in code against its stored hash.
+pub fn signin_code_matches(token_hash: &str, code: &str, stored_hash_hex: &str) -> bool {
+    token_matches(&signin_code_input(token_hash, code), stored_hash_hex)
+}
+
+fn signin_code_input(token_hash: &str, code: &str) -> String {
+    format!("signin-code:{token_hash}:{code}")
+}
+
 /* -------------------------------------------------------------------------- *
  *  Claim codes (#393)                                                        *
  *                                                                            *
