@@ -633,6 +633,7 @@
 
   /* Nav — Tando uses a bottom-border underline on active link. */
   .nav-link {
+    white-space: nowrap;
     font-size: 14px;
     color: var(--text);
     text-decoration: none;
