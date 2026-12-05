@@ -60,6 +60,8 @@ function txid(hex: string): string {
 let server: Server;
 let baseUrl: string;
 let kitHtml: string;
+let heirKitHtml: string;
+const HEIR_CODE = "amber-basket-candle-dolphin-eagle";
 const broadcasts: string[] = [];
 
 test.beforeAll(async () => {
@@ -96,6 +98,20 @@ test.beforeAll(async () => {
   }
   const json = JSON.stringify(kitData).replace(/</g, "\\u003c");
   kitHtml = template.split(placeholder).join(json);
+
+  // The same vault, as the file left for the heir: opened with the heir
+  // code. The fixture key stands in for the heir's.
+  const heirSealed = await sealUnderPassword(HEIR_CODE, new TextEncoder().encode(fixture.account_xprv));
+  const heirData = {
+    ...kitData,
+    role: "heir" as const,
+    password_salt_b64: heirSealed.password_salt_b64,
+    password_kdf_mem_kib: heirSealed.password_kdf_mem_kib,
+    password_kdf_iters: heirSealed.password_kdf_iters,
+    owner_xprv_ct_b64: heirSealed.blob.ct,
+    owner_xprv_nonce_b64: heirSealed.blob.nonce,
+  };
+  heirKitHtml = template.split(placeholder).join(JSON.stringify(heirData).replace(/</g, "\\u003c"));
 
   const fundingTxid = txid(fixture.funding[0].tx_hex);
 
@@ -141,6 +157,12 @@ test.beforeAll(async () => {
         res.writeHead(200, { "content-type": "text/plain" });
         res.end(txid(body.trim()));
       });
+      return;
+    }
+
+    if (req.method === "GET" && p === "/heir") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(heirKitHtml);
       return;
     }
 
@@ -270,4 +292,27 @@ test("a dead lookup service opens the settings and names them", async ({ page })
   // No half-finished progress claim underneath the error.
   await expect(page.locator("[data-status]")).toBeHidden();
   await expect(page.locator("[data-busy]")).toBeHidden();
+});
+
+test("the expert section: Core for both, and the heir is told to set the wait", async ({ page }) => {
+  // Owner: Core watches and spends, no wait step.
+  await page.goto(`${baseUrl}/`);
+  await page.fill('input[type="password"]', PASSWORD);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.locator("[data-find]")).toBeVisible({ timeout: 30_000 });
+  const ownerExpert = page.locator("details.expert", { hasText: "For a Bitcoin expert helping you" });
+  await ownerExpert.locator("summary").click();
+  await expect(ownerExpert).toContainText("Liana can watch a newer vault but can't spend with this key.");
+  await expect(ownerExpert).not.toContainText("One more step for the heir");
+
+  // Heir: the command carries this vault's wait as the sequence.
+  await page.goto(`${baseUrl}/heir`);
+  await page.fill('input[type="password"]', "Amber Basket Candle Dolphin Eagle");
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.locator("[data-find]")).toBeVisible({ timeout: 30_000 });
+  const heirExpert = page.locator("details.expert", { hasText: "For a Bitcoin expert helping you" });
+  await heirExpert.locator("summary").click();
+  await expect(heirExpert).toContainText("One more step for the heir");
+  await expect(heirExpert).toContainText(`"sequence":${fixture.timelock_blocks}}]'`);
+  await expect(heirExpert).toContainText(`${fixture.timelock_blocks.toLocaleString()} confirmations`);
 });

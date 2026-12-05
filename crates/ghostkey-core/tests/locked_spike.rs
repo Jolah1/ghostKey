@@ -1047,3 +1047,192 @@ cookie_path = "{cookie}"
     );
     Ok(())
 }
+
+/// #388: Bitcoin Core doesn't only watch a vault, it can spend from it
+/// with the keys from the recovery file. The owner spends at once; the
+/// heir is refused before the wait is over and spends after it. Real
+/// transactions on regtest, signed by Core's own wallet, not ours.
+///
+/// The private descriptor is the export's descriptor with one account
+/// key swapped for the account's private key (what the recovery file
+/// holds). Needs `bitcoind` 26 or later (Miniscript in Taproot).
+#[test]
+#[ignore]
+fn bitcoin_core_spends_a_vault_owner_now_heir_after_the_wait() -> Result<()> {
+    use ghostkey_core::descriptor::build_standard_descriptor_from_fragments;
+    use ghostkey_core::keys::{account_xpub, descriptor_key_fragment, Chain};
+    use ghostkey_core::vault::{Vault, VaultConfig, VaultRole};
+
+    const WAIT: u32 = 20;
+    let node = Bitcoind::spawn()?;
+    let rpc = node.client()?;
+    let miner = ensure_node_wallet(&node, "miner")?;
+    mine_blocks(&miner, 101)?;
+    let net = Network::Regtest;
+    let secp = Secp256k1::new();
+
+    // (account xpub, account xprv) for a party, both as Core writes them.
+    let party = |seed: u8| -> Result<(String, String, String, String)> {
+        let m = Xpriv::new_master(net, &[seed; 32])?;
+        let (fp, p, x) = account_xpub(&m, net)?;
+        let xprv = m.derive_priv(&secp, &p)?;
+        Ok((
+            descriptor_key_fragment(fp, &p, &x, Chain::External),
+            descriptor_key_fragment(fp, &p, &x, Chain::Internal),
+            x.to_string(),
+            xprv.to_string(),
+        ))
+    };
+    let (oe, oi, owner_xpub, owner_xprv) = party(0x61)?;
+    let (he, hi, heir_xpub, heir_xprv) = party(0x62)?;
+    let vault_desc = build_standard_descriptor_from_fragments(&oe, &oi, &he, &hi, WAIT)?;
+    let pair = &vault_desc.pair;
+    assert!(pair.external.contains(&owner_xpub) && pair.external.contains(&heir_xpub));
+
+    let vault = Vault::from_config(VaultConfig {
+        descriptor_external: pair.external.clone(),
+        descriptor_internal: pair.internal.clone(),
+        timelock_blocks: WAIT,
+        network: net,
+        role: VaultRole::Watchonly,
+        label: None,
+    })?;
+    let mut watch = ghostkey_core::wallet::build_watch_only(&vault)?;
+
+    // A Core wallet holding one party's private key, nothing else.
+    let core_wallet = |name: &str, xpub: &str, xprv: &str| -> Result<Client> {
+        let _: Value = rpc.call(
+            "createwallet",
+            &[
+                json!(name),
+                json!(false),
+                json!(true),
+                json!(""),
+                json!(false),
+                json!(true),
+            ],
+        )?;
+        let w = Client::new(&format!("{}/wallet/{}", node.rpc_url(), name), node.auth())?;
+        let mut import = Vec::new();
+        for (desc, internal) in [(&pair.external, false), (&pair.internal, true)] {
+            let private = desc.split('#').next().unwrap().replace(xpub, xprv);
+            let info: Value = rpc.call("getdescriptorinfo", &[json!(private)])?;
+            assert_eq!(info["hasprivatekeys"], json!(true), "{name}");
+            import.push(json!({
+                "desc": format!("{private}#{}", info["checksum"].as_str().unwrap()),
+                "timestamp": 0, "active": true, "internal": internal, "range": [0, 999],
+            }));
+        }
+        let res: Value = w.call("importdescriptors", &[json!(import)])?;
+        assert!(
+            res.as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["success"] == json!(true)),
+            "{name}: {res}"
+        );
+        Ok(w)
+    };
+    let owner = core_wallet("owner", &owner_xpub, &owner_xprv)?;
+    let heir = core_wallet("heir", &heir_xpub, &heir_xprv)?;
+
+    let to_miner = |label: &str| -> Result<Address> {
+        miner
+            .get_new_address(Some(label), Some(AddressType::Bech32))?
+            .require_network(net)
+            .map_err(|e| anyhow!("{e}"))
+    };
+    // Core's `sendall`, from one wallet, all of it to the miner.
+    let send_all = |w: &Client, to: &Address| -> Result<Value> {
+        let r: Value = w.call(
+            "sendall",
+            &[json!([to.to_string()]), Value::Null, Value::Null, json!(2)],
+        )?;
+        Ok(r)
+    };
+    let confirmed = |w: &Client, txid: &str| -> Result<bool> {
+        let tx: Value = w.call("gettransaction", &[json!(txid)])?;
+        Ok(tx["confirmations"].as_i64().unwrap_or(0) > 0)
+    };
+
+    // 1. Owner: funded, spent straight away by Core.
+    let a = watch.reveal_next_address(KeychainKind::External).address;
+    fund(&miner, &a, 80_000)?;
+    mine_blocks(&miner, 1)?;
+    // The heir's wallet sees the same coin, so the heir's spend below
+    // must be held back by the wait, not by a missing coin.
+    let r = send_all(&owner, &to_miner("owner-spend")?)?;
+    let owner_txid = r["txid"]
+        .as_str()
+        .context("owner send gave no txid")?
+        .to_string();
+    mine_blocks(&miner, 1)?;
+    assert!(
+        confirmed(&owner, &owner_txid)?,
+        "the owner's spend is mined"
+    );
+    println!("Core, owner spend: {owner_txid}");
+
+    // 2. Heir: Core signs the heir's path but leaves it unfinished
+    // unless the input carries the wait as its sequence (BIP68), which
+    // Core doesn't fill in by itself. With it set, the network refuses
+    // the spend before the wait is over and takes it after.
+    let b = watch.reveal_next_address(KeychainKind::External).address;
+    fund(&miner, &b, 60_000)?;
+    mine_blocks(&miner, 1)?;
+    let without_wait = send_all(&heir, &to_miner("heir-no-sequence")?)?;
+    assert_eq!(without_wait["complete"], json!(false), "{without_wait}");
+    let coins: Value = heir.call("listunspent", &[])?;
+    let coin = coins
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["address"] == json!(b.to_string()))
+        .context("the heir's wallet sees the coin")?
+        .clone();
+    // Core builds and signs it, without broadcasting: a wallet keeps a
+    // transaction the network refused and still hands back its txid, so
+    // the node is asked directly.
+    let heir_tx = |to: &Address| -> Result<String> {
+        let options = json!({
+            "inputs": [{ "txid": coin["txid"], "vout": coin["vout"], "sequence": WAIT }],
+            "add_to_wallet": false,
+        });
+        let r: Value = heir.call(
+            "sendall",
+            &[
+                json!([to.to_string()]),
+                Value::Null,
+                Value::Null,
+                json!(2),
+                options,
+            ],
+        )?;
+        assert_eq!(
+            r["complete"],
+            json!(true),
+            "Core finished the heir's spend: {r}"
+        );
+        Ok(r["hex"].as_str().context("no hex")?.to_string())
+    };
+    let early = heir_tx(&to_miner("heir-early")?)?;
+    let test: Value = rpc.call("testmempoolaccept", &[json!([early])])?;
+    assert_eq!(
+        test[0]["allowed"],
+        json!(false),
+        "the heir must not spend before the wait: {test}"
+    );
+    assert_eq!(test[0]["reject-reason"], json!("non-BIP68-final"), "{test}");
+    println!(
+        "Core, heir before the wait: refused ({})",
+        test[0]["reject-reason"]
+    );
+
+    mine_blocks(&miner, WAIT as u64 - 1)?;
+    let hex = heir_tx(&to_miner("heir-claim")?)?;
+    let heir_txid: String = rpc.call("sendrawtransaction", &[json!(hex)])?;
+    mine_blocks(&miner, 1)?;
+    assert!(confirmed(&heir, &heir_txid)?, "the heir's spend is mined");
+    println!("Core, heir spend after {WAIT} blocks: {heir_txid}");
+    Ok(())
+}

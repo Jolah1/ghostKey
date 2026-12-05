@@ -57,7 +57,7 @@ Absolute timelocks (`after(H)`) expire at a fixed block height, so the owner has
 Every Taproot address has a key path: one signature, no conditions. The legacy format set the internal key to a NUMS point (Nothing Up My Sleeve: a value with no known discrete log), so every spend went through the script.
 
 The owner can already spend at any time, so giving the owner the key path adds no new power. It does three useful things:
-- **Wallets can open the vault.** Liana's importer rejects a bare NUMS internal key, so legacy vaults could only be opened in Bitcoin Core. A CI job (`tools/liana-compat`) runs every standard vault through Liana's own parser.
+- **Wallets can open the vault.** Liana's importer rejects a bare NUMS internal key, so legacy vaults could only be opened in Bitcoin Core. A CI job (`tools/liana-compat`) runs every standard vault through Liana's own parser. What each wallet can do, and the test behind each answer, is in [`docs/wallet-compatibility.md`](docs/wallet-compatibility.md).
 - **Owner spends are cheaper.** One signature, with no script or control block.
 - **Owner spends are private.** On-chain they look like any single-key Taproot wallet. The heir's script only appears if the heir claims.
 
