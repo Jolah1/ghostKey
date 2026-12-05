@@ -6,13 +6,14 @@
  * time) and offers two layers:
  *
  *   1. No password needed: the watch-only descriptor pair, which
- *      Bitcoin Core can use to SEE the funds. NOTE: Sparrow, Liana,
- *      Electrum, and mobile wallets cannot — the vault is a Taproot
- *      timelock miniscript. Sparrow/Electrum/mobile have no miniscript
- *      support at all; Liana only accepts its own descriptor shape and
- *      refuses ours (verified 2026-06-14). Bitcoin Core is the one tool
- *      that opens these vaults. To just see the balance with no wallet,
- *      look up the funded deposit address on a block explorer.
+ *      Bitcoin Core can use to SEE the funds. The vault is a Taproot
+ *      timelock miniscript: Sparrow, Electrum and phone wallets can't
+ *      read it. Liana can watch a new-format vault (#386, tested with
+ *      lianad 14) but signs only with its own recovery words or a
+ *      device, so it can't spend with the key in this file. Bitcoin
+ *      Core can watch and spend (tested on regtest with Core 29, see
+ *      docs/wallet-compatibility.md). To just see the balance with no
+ *      wallet, look up the funded deposit address on a block explorer.
  *   2. Password unlock: Argon2id + XChaCha20-Poly1305 — the exact
  *      primitives the dashboard uses (src/crypto/sealing.ts) — decrypt
  *      the owner's account xprv locally. We then splice the xprv into
@@ -334,12 +335,36 @@ function render() {
         expert.appendChild(
           el(`<p class="muted">This vault uses a Taproot timelock script,
           so it needs <strong>Bitcoin Core</strong> (version 26 or newer):
-          run <code>bitcoin-cli importdescriptors</code> with the line
+          run <code>bitcoin-cli importdescriptors</code> with the lines
           below and it can both watch and spend. Everyday wallets like
-          Sparrow, Electrum, and phone wallets cannot open this vault, and
-          <strong>Liana cannot either</strong>. It only accepts its own
-          descriptor shape.</p>`),
+          Sparrow, Electrum, and phone wallets cannot open this vault.
+          Liana can watch a newer vault but can't spend with this key.</p>`),
         );
+        if (isHeir) {
+          // Tested: without the sequence Core signs but hands back an
+          // unfinished transaction; with it, the network takes the spend
+          // once the wait is over (docs/wallet-compatibility.md).
+          const wait = Number(data!.timelock_blocks);
+          expert.appendChild(
+            el(`<p class="muted"><strong>One more step for the heir.</strong>
+            Bitcoin Core won't add the waiting period to the payment by
+            itself, and without it hands back an unfinished transaction.
+            List each coin as an input with <code>"sequence": ${wait}</code>,
+            for example:</p>`),
+          );
+          expert.appendChild(
+            copyBlock(
+              "Send with the wait (fill in the address and each coin)",
+              `bitcoin-cli -rpcwallet=heir -named sendall recipients='["YOUR_ADDRESS"]' inputs='[{"txid":"COIN_TXID","vout":0,"sequence":${wait}}]'`,
+            ),
+          );
+          expert.appendChild(
+            el(`<p class="muted"><code>bitcoin-cli -rpcwallet=heir listunspent</code>
+            lists the coins. Each one can move only after it has
+            ${wait.toLocaleString()} confirmations; before that the network
+            refuses it.</p>`),
+          );
+        }
         expert.appendChild(
           copyBlock(
             "Receive descriptor (with secret key)",
@@ -392,7 +417,7 @@ function render() {
       <summary>For a Bitcoin expert: watch the whole vault</summary>
       <p class="muted">Import a descriptor below into Bitcoin Core (version
       26 or newer), which understands the timelock. Ordinary wallets like
-      Sparrow, and even Liana, cannot read these.</p>
+      Sparrow cannot read these.</p>
     </details>
   `);
   watchExpert.appendChild(copyBlock("Receive descriptor (watch-only)", data.descriptor_external));
