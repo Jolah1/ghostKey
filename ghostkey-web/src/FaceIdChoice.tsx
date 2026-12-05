@@ -1,7 +1,7 @@
 /**
  * The "confirm it's you" step, where Face ID is on: Face ID starts by
- * itself, and one short button tries again. After a failure, "Use
- * password" shows the page's password form instead; it also shows when
+ * itself, and one short button tries again. "Use password" under it
+ * shows the page's password form instead; the form also shows when
  * Face ID can't work at all on this phone (`needPassword`), so nobody is
  * locked out mid-task.
  * Where Face ID isn't set up, the page's own password form shows as is.
@@ -11,6 +11,7 @@ import { openPasskey, passkeyFor } from "./crypto/passkey";
 import { hashEmailForLookup } from "./crypto/sealing";
 import { getVaultMeta } from "./vaultStore";
 import { Button } from "./ui";
+import { isIphoneChrome } from "./unlockErrors";
 
 /** The owner-email hash a vault's passkey copy is filed under. */
 export function ownerEmailHash(vaultId: string | null | undefined): string | null {
@@ -59,9 +60,10 @@ export function FaceIdChoice({
 
   // Start Face ID as soon as this step opens. Safari allows it without a
   // tap since iOS 17.4, and Face ID here needs iOS 18.4 anyway. Once only:
-  // after a cancel, the button tries again.
+  // after a cancel, the button tries again. Chrome on an iPhone turns down
+  // a start without a tap, so there it waits for the button.
   useEffect(() => {
-    if (!ready || started.current) return;
+    if (!ready || started.current || isIphoneChrome()) return;
     started.current = true;
     start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -85,7 +87,7 @@ export function FaceIdChoice({
       >
         {busy && busyLabel ? busyLabel : label}
       </Button>
-      {error && !busy ? (
+      {!busy ? (
         <button
           type="button"
           data-testid="faceid-use-password"

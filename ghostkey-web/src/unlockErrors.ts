@@ -8,10 +8,29 @@ export function isIphoneChrome(ua: string = typeof navigator === "undefined" ? "
   return /CriOS\//.test(ua);
 }
 
+/** An iPhone or iPad, in any browser or as the installed app. iPadOS
+ *  reports itself as a Mac, so a Mac with a touch screen counts too. */
+export function isAppleMobile(
+  ua: string = typeof navigator === "undefined" ? "" : navigator.userAgent,
+  touchPoints: number = typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints ?? 0,
+): boolean {
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1);
+}
+
+/** Whether a failed Face ID should point at "More from Chrome". On an
+ *  iPhone a passkey saved in Chrome (Google Password Manager) sits behind
+ *  that button under a QR code, in Chrome and in the installed app alike.
+ *  Shown unless the passkey is known to be in the iPhone's own Passwords;
+ *  older copies don't say where they were saved. */
+export function chromeTipFor(e: PasskeyCancelled, ua?: string, touchPoints?: number): boolean {
+  if (!isIphoneChrome(ua) && !isAppleMobile(ua, touchPoints)) return false;
+  return e.provider !== "apple";
+}
+
 /** Plain words for a Face ID / fingerprint failure, or null if it wasn't one. */
-export function passkeyErrorMessage(e: unknown, ua?: string): string | null {
+export function passkeyErrorMessage(e: unknown, ua?: string, touchPoints?: number): string | null {
   if (e instanceof PasskeyCancelled) {
-    return isIphoneChrome(ua)
+    return chromeTipFor(e, ua, touchPoints)
       ? "Face ID didn't go through. If you see a QR code, tap More from Chrome."
       : "Face ID didn't go through. Try again.";
   }

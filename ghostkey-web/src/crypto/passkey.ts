@@ -43,12 +43,51 @@ export interface PasskeyRecord {
   /** JSON {v:1, keks:{"salt:memKiB:iters": base64 key}} under the PRF key. */
   blob: SealedBlob;
   createdAt: string;
+  /** Where the passkey was saved, when the authenticator said so:
+   *  "google" is Google Password Manager (on an iPhone that's Chrome,
+   *  reached through "More from Chrome"), "apple" the iPhone's own
+   *  Passwords. Unset for older copies and unnamed authenticators. */
+  provider?: PasskeyProvider;
+}
+
+export type PasskeyProvider = "google" | "apple";
+
+/** Authenticator ids (AAGUIDs) from passkeydeveloper/passkey-authenticator-aaguids. */
+const PROVIDER_BY_AAGUID: Record<string, PasskeyProvider> = {
+  "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4": "google", // Google Password Manager
+  "fbfc3007-154e-4ecc-8c0b-6e020557d7bd": "apple", // Apple Passwords
+  "dd4ec289-e01d-41c9-bb89-70fa845d4bf2": "apple", // iCloud Keychain (Managed)
+};
+
+/** The AAGUID in a registration's authenticator data: bytes 37 to 53,
+ *  after the RP id hash (32), flags (1) and sign count (4). */
+export function aaguidFromAuthData(authData: Uint8Array): string | null {
+  if (authData.length < 53) return null;
+  const hex = Array.from(authData.slice(37, 53), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function providerFromAaguid(aaguid: string | null): PasskeyProvider | undefined {
+  return aaguid ? PROVIDER_BY_AAGUID[aaguid.toLowerCase()] : undefined;
+}
+
+function providerOf(cred: PublicKeyCredential): PasskeyProvider | undefined {
+  try {
+    const response = cred.response as AuthenticatorAttestationResponse;
+    if (typeof response.getAuthenticatorData !== "function") return undefined;
+    return providerFromAaguid(aaguidFromAuthData(new Uint8Array(response.getAuthenticatorData())));
+  } catch {
+    return undefined;
+  }
 }
 
 /** This device or browser can't do it (no passkey, or no PRF). */
 export class PasskeyUnavailable extends Error {}
-/** The owner cancelled, or Face ID / fingerprint didn't match. */
-export class PasskeyCancelled extends Error {}
+/** The owner cancelled, or Face ID / fingerprint didn't match.
+ *  `provider` is where this passkey was saved, when known. */
+export class PasskeyCancelled extends Error {
+  provider?: PasskeyProvider;
+}
 /** The passkey opened, but it holds no key for this vault's password
  *  settings (a vault sealed after Face ID was turned on). */
 export class PasskeyMissingKey extends Error {}
@@ -259,6 +298,7 @@ export async function enablePasskey(
     }
   } catch (e) {
     if (e instanceof PasskeyUnavailable) forgetCredential(credentialId, rpId);
+    if (e instanceof PasskeyCancelled) e.provider = providerOf(cred);
     throw e;
   }
 
@@ -280,6 +320,7 @@ export async function enablePasskey(
     prfSalt: b64encode(prfSalt),
     blob,
     createdAt: new Date().toISOString(),
+    provider: providerOf(cred),
   };
   // Replace only this owner's copy: another account on this phone keeps its own.
   writeRecords([...readRecords().filter((r) => r.emailHash !== emailHash), record]);
@@ -293,7 +334,13 @@ export async function enablePasskey(
 export async function openPasskey(emailHash: string): Promise<Map<string, Uint8Array>> {
   const r = passkeyFor(emailHash);
   if (!r) throw new PasskeyUnavailable("not set up");
-  const prf = await prfFromGet(plainBytes(b64decode(r.credentialId)), r.rpId, plainBytes(b64decode(r.prfSalt)));
+  let prf: Uint8Array;
+  try {
+    prf = await prfFromGet(plainBytes(b64decode(r.credentialId)), r.rpId, plainBytes(b64decode(r.prfSalt)));
+  } catch (e) {
+    if (e instanceof PasskeyCancelled) e.provider = r.provider;
+    throw e;
+  }
   const wrap = wrapKeyFromPrf(prf, emailHash);
   prf.fill(0);
   let plain: Uint8Array;

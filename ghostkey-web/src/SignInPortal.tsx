@@ -58,7 +58,7 @@ import {
   hashEmailForLookup,
   openWithKey,
   sealWithKey,
-  unsealOwner,
+  unsealOwnerKeepKek,
 } from "./crypto/sealing";
 import { accountLabels, maskEmail } from "./accountLabel";
 import {
@@ -86,7 +86,7 @@ import {
   PasskeyMissingKey,
   shouldOfferPasskey,
 } from "./crypto/passkey";
-import { passkeyErrorMessage, passkeyNeedsPassword } from "./unlockErrors";
+import { isIphoneChrome, passkeyErrorMessage, passkeyNeedsPassword } from "./unlockErrors";
 
 const PLACEHOLDER_OWNER_TOKEN = "ghostkey-placeholder-owner-token-v1";
 
@@ -178,7 +178,8 @@ export function SignInPortal({
   // Face ID is on for this owner on this device: it's the way in, with
   // the password one tap away.
   const [usePasswordHere, setUsePasswordHere] = useState(false);
-  // Face ID failed on this page: "Use password" shows under Sign in.
+  // Face ID failed on this page: choosing the password then offers to
+  // set Face ID up again.
   const [faceIdFailed, setFaceIdFailed] = useState(false);
   // The password was used because Face ID didn't work: once it opens,
   // offer to set Face ID up again, replacing this phone's old copy.
@@ -188,6 +189,9 @@ export function SignInPortal({
   // The password keys from a password sign-in, held only while the
   // "Use Face ID next time?" offer is on screen. Wiped either way.
   const offerKeks = useRef<Map<string, Uint8Array> | null>(null);
+  // Whose keys those are. Set after an email sign-in, where there's no
+  // stored account yet; a password sign-in uses the stored one.
+  const [offerEmailHash, setOfferEmailHash] = useState<string | null>(null);
   // Some phones (Safari) need a second Face ID to finish, and only
   // straight after a tap: this resolves from the "Confirm" tap.
   const confirmTap = useRef<(() => void) | null>(null);
@@ -206,6 +210,29 @@ export function SignInPortal({
     offerKeks.current = null;
     setPhase({ kind: "done" });
     onUnlock?.();
+    if (viaEmail) onNavigate("dashboard");
+  }
+
+  /**
+   * The end of an email-link or code sign-in. This app or browser is new
+   * to the owner, so offer Face ID with the password keys just derived,
+   * as a password sign-in does. Without this the installed app never got
+   * Face ID. `keks` are wiped here or by the offer.
+   */
+  function finishEmailSignIn(keks: Map<string, Uint8Array>, emailHash: string) {
+    markJustSignedIn();
+    // Signing in with your password counts as a check-in.
+    void checkInAfterSignIn();
+    if (keks.size > 0 && shouldOfferPasskey(emailHash)) {
+      offerKeks.current = keks;
+      setOfferEmailHash(emailHash);
+      setPhase({ kind: "offer-passkey", enabling: false });
+      return;
+    }
+    for (const k of keks.values()) k.fill(0);
+    setPhase({ kind: "done" });
+    onUnlock?.();
+    onNavigate("dashboard");
   }
 
   /** Pick another account this phone knows. Its Face ID starts by itself. */
@@ -223,14 +250,15 @@ export function SignInPortal({
 
   async function turnOnFaceId() {
     const keks = offerKeks.current;
-    if (!keks || !storedEmailHash) {
+    const emailHash = offerEmailHash ?? storedEmailHash;
+    if (!keks || !emailHash) {
       finishTrustedUnlock();
       return;
     }
     setError(null);
     setPhase({ kind: "offer-passkey", enabling: true });
     try {
-      await enablePasskey(keks, storedEmailHash, {
+      await enablePasskey(keks, emailHash, {
         confirm: () =>
           new Promise<void>((resolve) => {
             confirmTap.current = resolve;
@@ -549,8 +577,10 @@ export function SignInPortal({
   // Face ID starts by itself when the page opens (Safari allows it
   // without a tap since iOS 17.4). Once: after a cancel, "Sign in" tries
   // again. A page opened in the background waits until it's on screen.
+  // Chrome on an iPhone turns down a start without a tap, so there it
+  // waits for "Sign in".
   useEffect(() => {
-    if (!faceIdUnlock || autoFaceId.current) return;
+    if (!faceIdUnlock || autoFaceId.current || isIphoneChrome()) return;
     const go = () => {
       if (autoFaceId.current || document.visibilityState !== "visible") return;
       autoFaceId.current = true;
@@ -567,7 +597,7 @@ export function SignInPortal({
     setError(null);
 
     try {
-      const out = await unsealOwner({
+      const { kek, ...out } = await unsealOwnerKeepKek({
         password,
         passwordSalt: blobs.password_salt_b64,
         memKiB: blobs.password_kdf_mem_kib,
@@ -591,6 +621,7 @@ export function SignInPortal({
       });
 
       if (out.ownerToken === PLACEHOLDER_OWNER_TOKEN) {
+        kek.fill(0);
         // Setup completed but the post-create re-seal call failed.
         // The user can fix this by checking in once from the device
         // where they originally set up the vault — that browser still
@@ -631,12 +662,12 @@ export function SignInPortal({
         },
       });
       setActiveVaultId(v.id);
-      markJustSignedIn();
-      setPhase({ kind: "done" });
-      // Signing in with your password counts as a check-in.
-      void checkInAfterSignIn();
-      onUnlock?.();
-      onNavigate("dashboard");
+      finishEmailSignIn(
+        new Map([
+          [kekCacheKey(blobs.password_salt_b64, blobs.password_kdf_mem_kib, blobs.password_kdf_iters), kek],
+        ]),
+        hashEmailForLookup(recoveredEmail || email),
+      );
     } catch (e) {
       // @noble/ciphers throws a generic Error on a bad auth tag.
       // We don't differentiate further — wrong password is by far
@@ -668,6 +699,8 @@ export function SignInPortal({
     const groupId = crypto.randomUUID();
     let firstId: string | null = null;
     let firstLiveId: string | null = null;
+    // Password keys by derivation, for the Face ID offer at the end.
+    const keks = new Map<string, Uint8Array>();
 
     // Oldest share first. The owner asked to land on the heir they set up
     // first, and "first" has to mean creation order, not whatever order
@@ -694,7 +727,21 @@ export function SignInPortal({
       setPhase({ kind: "unsealing", vaultId: v.id, progress: 0 });
 
       try {
-        const out = await unsealOwner({
+        // Shares set up together share one password key: derive it once.
+        const cacheKey = kekCacheKey(
+          blobs.password_salt_b64,
+          blobs.password_kdf_mem_kib,
+          blobs.password_kdf_iters,
+        );
+        const cached = keks.get(cacheKey);
+        const ownerTokenBlob = {
+          v: 1 as const,
+          ct: blobs.owner_token_ct_b64,
+          nonce: blobs.owner_token_nonce_b64,
+        };
+        const out = cached
+          ? { ownerToken: new TextDecoder().decode(openWithKey(cached, ownerTokenBlob)) }
+          : await unsealOwnerKeepKek({
           password,
           passwordSalt: blobs.password_salt_b64,
           memKiB: blobs.password_kdf_mem_kib,
@@ -716,6 +763,7 @@ export function SignInPortal({
               progress: Math.round(((i + p) / ordered.length) * 100),
             }),
         });
+        if ("kek" in out) keks.set(cacheKey, out.kek);
 
         // A placeholder owner_token means setup's re-seal never landed
         // for this sibling. We still add it to the group so it's visible,
@@ -760,6 +808,7 @@ export function SignInPortal({
         // With the sort above this is now the oldest share still active.
         if (!firstLiveId && v.status !== "claimed") firstLiveId = v.id;
       } catch (e) {
+        for (const k of keks.values()) k.fill(0);
         const msg = e instanceof Error ? e.message : String(e);
         const isAuthTagFail = /poly1305|tag|invalid|decryp/i.test(msg);
         setError(isAuthTagFail ? "Wrong password. Try again." : msg);
@@ -769,6 +818,7 @@ export function SignInPortal({
     }
 
     if (!firstId) {
+      for (const k of keks.values()) k.fill(0);
       setError(
         "This vault was set up before cross-device sign-in shipped. " +
           "Check in from the device you used originally.",
@@ -777,12 +827,7 @@ export function SignInPortal({
       return;
     }
     setActiveVaultId(firstLiveId ?? firstId);
-    markJustSignedIn();
-    setPhase({ kind: "done" });
-    // Signing in with your password counts as a check-in.
-    void checkInAfterSignIn();
-    onUnlock?.();
-    onNavigate("dashboard");
+    finishEmailSignIn(keks, hashEmailForLookup(recoveredEmail || email));
   }
 
   if (phase.kind === "offer-passkey") {
@@ -793,7 +838,7 @@ export function SignInPortal({
             <h1 className="m-0 font-display text-[32px] font-extrabold leading-[1.1] tracking-[-0.02em] text-[var(--text)]">
               {phase.confirm
                 ? "One more time"
-                : passkeyFor(storedEmailHash)
+                : passkeyFor(offerEmailHash ?? storedEmailHash)
                 ? "Set up Face ID again?"
                 : "Use Face ID next time?"}
             </h1>
@@ -858,7 +903,9 @@ export function SignInPortal({
           </h1>
           <p className="m-0 mt-2.5 text-[17px] leading-normal text-muted">
             {faceIdUnlock
-              ? "Signing in is your check-in."
+              ? accounts.length > 1
+                ? "Signing in is your check-in."
+                : `Signing in is your check-in. Face ID for ${maskEmail(storedEmail)}.`
               : trustedUnlock
               ? accounts.length > 1
                 ? "Signing in is your check-in."
@@ -1021,14 +1068,15 @@ export function SignInPortal({
               >
                 Sign in
               </Button>
-              {faceIdFailed && phase.kind === "idle" ? (
+              {phase.kind === "idle" ? (
                 <button
                   type="button"
                   data-testid="use-password"
                   className="mt-5 block w-full text-center text-sm font-medium text-muted underline-offset-2 hover:text-[var(--text)] hover:underline"
                   onClick={() => {
                     setUsePasswordHere(true);
-                    redoFaceId.current = true;
+                    // Offer to set Face ID up again only if it failed here.
+                    redoFaceId.current = faceIdFailed;
                     setError(null);
                   }}
                 >

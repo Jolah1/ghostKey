@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
 import { PasskeyCancelled } from "./crypto/passkey";
-import { isIphoneChrome, passkeyErrorMessage, unlockErrorMessage } from "./unlockErrors";
+import { isAppleMobile, isIphoneChrome, passkeyErrorMessage, unlockErrorMessage } from "./unlockErrors";
 
 const WRONG = "That password didn't unlock the vault. Check it and try again.";
 
@@ -41,8 +41,40 @@ describe("a Face ID that didn't go through", () => {
     expect(passkeyErrorMessage(new PasskeyCancelled("x"), IPHONE_CHROME)).toContain("tap More from Chrome");
   });
 
-  it("just says try again everywhere else", () => {
+  const ANDROID_CHROME =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36";
+  const MAC_SAFARI =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15";
+  const cancelled = (provider?: "google" | "apple") => {
+    const e = new PasskeyCancelled("x");
+    e.provider = provider;
+    return e;
+  };
+  const TRY_AGAIN = "Face ID didn't go through. Try again.";
+
+  it("points the installed app at More from Chrome when the passkey is in Chrome", () => {
+    // The installed app reads as Safari: no CriOS in it.
     expect(isIphoneChrome(IPHONE_SAFARI)).toBe(false);
-    expect(passkeyErrorMessage(new PasskeyCancelled("x"), IPHONE_SAFARI)).toBe("Face ID didn't go through. Try again.");
+    expect(passkeyErrorMessage(cancelled("google"), IPHONE_SAFARI)).toContain("tap More from Chrome");
+  });
+
+  it("gives the tip on an iPhone when an older copy doesn't say where it was saved", () => {
+    expect(passkeyErrorMessage(cancelled(), IPHONE_SAFARI)).toContain("tap More from Chrome");
+  });
+
+  it("just says try again when the passkey is in the iPhone's own Passwords", () => {
+    expect(passkeyErrorMessage(cancelled("apple"), IPHONE_SAFARI)).toBe(TRY_AGAIN);
+    expect(passkeyErrorMessage(cancelled("apple"), IPHONE_CHROME)).toBe(TRY_AGAIN);
+  });
+
+  it("just says try again off Apple phones", () => {
+    expect(passkeyErrorMessage(cancelled("google"), ANDROID_CHROME)).toBe(TRY_AGAIN);
+    expect(passkeyErrorMessage(cancelled(), MAC_SAFARI, 0)).toBe(TRY_AGAIN);
+  });
+
+  it("counts an iPad, which says it's a Mac", () => {
+    expect(isAppleMobile(MAC_SAFARI, 5)).toBe(true);
+    expect(isAppleMobile(MAC_SAFARI, 0)).toBe(false);
+    expect(isAppleMobile(ANDROID_CHROME, 5)).toBe(false);
   });
 });
