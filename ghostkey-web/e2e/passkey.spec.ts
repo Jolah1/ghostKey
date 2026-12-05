@@ -90,7 +90,7 @@ async function addFaceId(page: Page, opts: { prf?: boolean } = {}) {
 
 /** A signed-in-before device, now locked: only the password-locked
  *  sign-in pass is stored. The server is mocked; `seen` records requests. */
-async function lockedDevice(page: Page) {
+async function lockedDevice(page: Page, opts: { fresh?: boolean } = {}) {
   const seen: { bodies: string[]; signedBody: { tx_hex: string; destination: string } | null; checkins: number } = {
     bodies: [],
     signedBody: null,
@@ -101,6 +101,12 @@ async function lockedDevice(page: Page) {
   const kek = await deriveOwnerKek(PASSWORD, salt, { memKiB: 1024, iters: 1 });
   const xprv = sealWithKey(kek, new TextEncoder().encode(fixture.account_xprv));
   const tok = sealWithKey(kek, new TextEncoder().encode(OWNER_TOKEN));
+  const sealedBlobs = {
+    vault_id: "v-face", password_salt_b64: saltB64, password_kdf_mem_kib: 1024, password_kdf_iters: 1,
+    owner_xprv_ct_b64: xprv.ct, owner_xprv_nonce_b64: xprv.nonce,
+    owner_token_ct_b64: tok.ct, owner_token_nonce_b64: tok.nonce,
+    network: "regtest", timelock_blocks: fixture.timelock_blocks,
+  };
 
   await page.route("**/api/**", (route) => {
     const req = route.request();
@@ -121,15 +127,22 @@ async function lockedDevice(page: Page) {
       );
     if (p === "/vaults/v-face/balance")
       return route.fulfill(json({ vault_id: "v-face", network: "regtest", confirmed_sat: 1_000_000, unconfirmed_sat: 0, total_sat: 1_000_000 }));
-    if (p === "/vaults/v-face/sealed-blobs")
-      return route.fulfill(
-        json({
-          vault_id: "v-face", password_salt_b64: saltB64, password_kdf_mem_kib: 1024, password_kdf_iters: 1,
-          owner_xprv_ct_b64: xprv.ct, owner_xprv_nonce_b64: xprv.nonce,
-          owner_token_ct_b64: tok.ct, owner_token_nonce_b64: tok.nonce,
-          network: "regtest", timelock_blocks: fixture.timelock_blocks,
-        }),
-      );
+    if (p === "/vaults/v-face/sealed-blobs") return route.fulfill(json(sealedBlobs));
+    if (p === "/recovery/request") return route.fulfill(json({ accepted: true }));
+    if (p === "/recovery/exchange-code")
+      return (req.postDataJSON() as { code: string }).code === "482913"
+        ? route.fulfill(
+            json({
+              owner_email: EMAIL,
+              vaults: [
+                {
+                  vault: { id: "v-face", label: "Savings", status: "ok", created_at: PAST, next_deadline_at: FUTURE },
+                  sealed_blobs: sealedBlobs,
+                },
+              ],
+            }),
+          )
+        : route.fulfill(json({ error: "not found" }, 404));
     if (p === "/vaults/v-face/checkin") {
       seen.checkins += 1;
       return route.fulfill(json({ vault_id: "v-face", last_checkin_at: new Date().toISOString(), next_deadline_at: FUTURE, status: "ok" }));
@@ -158,6 +171,8 @@ async function lockedDevice(page: Page) {
     },
   };
   await page.goto(`${base}/#/terms`);
+  // A phone or app that has never signed in: nothing stored.
+  if (opts.fresh) return seen;
   await page.evaluate((m) => {
     localStorage.setItem("gk:vaults", JSON.stringify({ "v-face": m }));
     localStorage.setItem("gk:activeVaultId", "v-face");
@@ -436,4 +451,146 @@ test("Face ID: when it can't open this vault, the password shows", async ({ page
   await reopen(page);
   await expect(page.getByText("Face ID can't open this. Use your password.")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('input[type="password"]').first()).toBeVisible();
+});
+
+const IPHONE_CHROME_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/138.0.7204.156 Mobile/15E148 Safari/604.1";
+const IPHONE_SAFARI_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+
+/** Signs in with the code from the email, as the installed app does. */
+async function signInWithCode(page: Page) {
+  await page.goto(`${base}/#/checkin`);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Open your savings on this device" })).toBeVisible();
+  await page.getByPlaceholder("you@example.com").fill(EMAIL);
+  await page.getByRole("button", { name: "Email me a sign-in link" }).click();
+  await page.getByLabel("Or enter the code from the email").fill("482 913");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator('input[type="password"]').first().fill(PASSWORD);
+  await page.getByRole("button", { name: "Unlock vault" }).click();
+}
+
+test("Face ID: offered after signing in with the code from the email, then it signs in by itself", async ({ page }) => {
+  test.setTimeout(150_000);
+  await addFaceId(page);
+  const seen = await lockedDevice(page, { fresh: true });
+
+  await signInWithCode(page);
+  await expect(page.getByRole("heading", { name: "Use Face ID next time?" })).toBeVisible({ timeout: 60_000 });
+  // The sign-in already counted as a check-in.
+  await expect.poll(() => seen.checkins).toBeGreaterThan(0);
+  await turnOn(page);
+  await expect(page).toHaveURL(/#\/dashboard/);
+  expect(await page.evaluate(() => localStorage.getItem("gk:passkeyUnlock") ?? "")).toContain("credentialId");
+
+  // Next time: Face ID, no email and no password.
+  await reopen(page);
+  await expect(page.getByTestId("savings-hero")).toBeVisible({ timeout: 60_000 });
+});
+
+test("Face ID: 'Not now' after the code still opens the vault", async ({ page }) => {
+  test.setTimeout(120_000);
+  await addFaceId(page);
+  await lockedDevice(page, { fresh: true });
+
+  await signInWithCode(page);
+  await page.getByRole("button", { name: "Not now" }).click();
+  await expect(page.getByTestId("savings-hero")).toBeVisible({ timeout: 60_000 });
+  expect(await page.evaluate(() => localStorage.getItem("gk:passkeyUnlock"))).toBeNull();
+});
+
+test("the installed app opens on sign-in when it doesn't know you yet; a browser tab opens the front page", async ({ page }) => {
+  await lockedDevice(page, { fresh: true });
+  await page.goto(`${base}/`);
+  await expect(page).toHaveURL(/#\/landing/);
+
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", { value: true, configurable: true });
+  });
+  await page.goto(`${base}/`);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Open your savings on this device" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/checkin/);
+});
+
+test("Face ID: the sign-in names the account and has the password one tap away", async ({ page }) => {
+  test.setTimeout(120_000);
+  await addFaceId(page);
+  await cancelFirstFaceId(page);
+  await lockedDevice(page);
+  await faceIdOn(page);
+
+  await reopenAndCancel(page);
+  await expect(page.getByText("Signing in is your check-in. Face ID for ow•••@example.com.")).toBeVisible();
+  await expect(page.getByTestId("use-password")).toBeVisible();
+});
+
+test.describe("Chrome on an iPhone", () => {
+  test.use({ userAgent: IPHONE_CHROME_UA });
+
+  test("Face ID waits for a tap to sign in and to send, with the password always there", async ({ page }) => {
+    test.setTimeout(150_000);
+    await addFaceId(page);
+    await lockedDevice(page);
+    await faceIdOn(page);
+
+    await reopen(page);
+    const signIn = page.locator("#main").getByRole("button", { name: "Sign in", exact: true });
+    await expect(signIn).toBeVisible();
+    await expect(page.getByTestId("use-password")).toBeVisible();
+    await expect(page.getByText("Face ID for ow•••@example.com")).toBeVisible();
+    // Nothing started by itself.
+    await page.waitForTimeout(2_000);
+    await expect(page.getByTestId("savings-hero")).toHaveCount(0);
+    await expect(page.getByText("Face ID didn't go through")).toHaveCount(0);
+    await signIn.click();
+    await expect(page.getByTestId("savings-hero")).toBeVisible({ timeout: 60_000 });
+
+    await page.getByTestId("savings-hero").getByRole("button", { name: "Send", exact: true }).click();
+    await page.getByRole("button", { name: "Send all" }).click();
+    await page.getByLabel("Bitcoin address").fill(fixture.recipient);
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.getByTestId("faceid-go")).toBeVisible();
+    await expect(page.getByTestId("faceid-use-password")).toBeVisible();
+    await page.waitForTimeout(2_000);
+    await expect(page.getByRole("heading", { name: "Check it" })).toHaveCount(0);
+    await page.getByTestId("faceid-go").click();
+    await expect(page.getByRole("heading", { name: "Check it" })).toBeVisible({ timeout: 90_000 });
+  });
+
+  test("choosing the password without a failure doesn't ask to set Face ID up again", async ({ page }) => {
+    test.setTimeout(120_000);
+    await addFaceId(page);
+    await lockedDevice(page);
+    await faceIdOn(page);
+
+    await reopen(page);
+    await page.getByTestId("use-password").click();
+    await page.locator('input[type="password"]').first().fill(PASSWORD);
+    await page.getByRole("button", { name: "Unlock vault" }).click();
+    await expect(page.getByTestId("savings-hero")).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("heading", { name: "Set up Face ID again?" })).toHaveCount(0);
+  });
+});
+
+test.describe("the installed app on an iPhone", () => {
+  test.use({ userAgent: IPHONE_SAFARI_UA });
+
+  test("a failed Face ID points at More from Chrome", async ({ page }) => {
+    test.setTimeout(120_000);
+    await addFaceId(page);
+    await cancelFirstFaceId(page);
+    await lockedDevice(page);
+    await faceIdOn(page);
+
+    await page.evaluate(() => {
+      sessionStorage.clear();
+      localStorage.setItem("e2e:cancelNextFaceId", "1");
+    });
+    await page.reload();
+    await expect(
+      page.getByText("Face ID didn't go through. If you see a QR code, tap More from Chrome."),
+    ).toBeVisible({ timeout: 30_000 });
+  });
 });

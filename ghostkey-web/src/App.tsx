@@ -355,6 +355,13 @@ type Location =
   | { kind: "one-tap-checkin"; vaultId: string; token: string }
   | { kind: "verify-email"; vaultId: string; token: string };
 
+/** Opened from the home screen (an installed app), not a browser tab. */
+export function isInstalledApp(): boolean {
+  if (typeof window === "undefined") return false;
+  const iosStandalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return iosStandalone || window.matchMedia?.("(display-mode: standalone)").matches === true;
+}
+
 function locationFromHash(): Location {
   if (typeof window === "undefined") return { kind: "route", route: "landing" };
   const raw = window.location.hash.replace(/^#\/?/, "");
@@ -404,6 +411,13 @@ function locationFromHash(): Location {
   // to the email-link sign-in. The front page stays one tap away (logo).
   if (raw === "" && getTrustedVaultId()) {
     return { kind: "route", route: "dashboard" };
+  }
+  // The app on the home screen is for people who already save here, and
+  // on an iPhone it keeps its own storage, apart from the browser. Until
+  // you sign in inside it, it doesn't know you: open on sign-in, not the
+  // front page.
+  if (raw === "" && isInstalledApp()) {
+    return { kind: "route", route: "checkin" };
   }
   const slug = raw as Route;
   return {

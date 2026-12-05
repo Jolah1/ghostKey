@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import {
+  aaguidFromAuthData,
+  providerFromAaguid,
   disablePasskey,
   enablePasskey,
   hidePasskeyOffer,
@@ -240,5 +242,30 @@ describe("passkey unlock", () => {
     await expect(
       openOwner({ kind: "passkey", keks: openPasskey(EMAIL) }, { ...blobs, password_kdf_iters: 2 }),
     ).rejects.toBeInstanceOf(PasskeyMissingKey);
+  });
+});
+
+describe("where a passkey was saved", () => {
+  /** Registration authenticator data: RP id hash, flags, sign count, AAGUID. */
+  const authData = (aaguid: string) => {
+    const hex = aaguid.replace(/-/g, "");
+    const id = Uint8Array.from(hex.match(/../g)!.map((h) => parseInt(h, 16)));
+    const out = new Uint8Array(32 + 1 + 4 + 16 + 2);
+    out.set(id, 37);
+    return out;
+  };
+
+  it("reads the authenticator id", () => {
+    expect(aaguidFromAuthData(authData("ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4"))).toBe(
+      "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4",
+    );
+    expect(aaguidFromAuthData(new Uint8Array(40))).toBeNull();
+  });
+
+  it("knows Chrome's (Google Password Manager) and the iPhone's own", () => {
+    expect(providerFromAaguid("ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4")).toBe("google");
+    expect(providerFromAaguid("FBFC3007-154E-4ECC-8C0B-6E020557D7BD")).toBe("apple");
+    expect(providerFromAaguid("00000000-0000-0000-0000-000000000000")).toBeUndefined();
+    expect(providerFromAaguid(null)).toBeUndefined();
   });
 });
